@@ -76,7 +76,7 @@ export function KdeNajduFeed() {
         className="flex min-h-14 w-full items-center gap-3 px-4 text-left text-lg font-bold"
       >
         <HelpCircle className="h-6 w-6 shrink-0" />
-        Kde najdu odkaz na feed?
+        Kde najdu odkaz na zboží?
         <span className="ml-auto" aria-hidden="true">
           {otevreno ? "▴" : "▾"}
         </span>

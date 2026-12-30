@@ -85,6 +85,8 @@ export type ProfilDodavatele = {
    * „elektrokola"). Když chybí, bere se všechno.
    */
   brat?: string[];
+  /** Podrobnější výběr podle slov v názvu a parametrech. */
+  slova?: import("@/lib/vyber-zbozi").VyberSlovy;
 };
 
 /** Zkusí hotovou čtečku. Vrátí null, když feed nezná. */
@@ -99,7 +101,7 @@ export function zkusZnamyFormat(nazev: string, text: string): FeedVysledek | nul
 /** Přečte feed dodavatele podle jeho uloženého profilu. */
 export function zpracujProfil(text: string, profil: ProfilDodavatele): FeedVysledek {
   const vse = profil.znamyFormat ? nactiFeed(profil.nazev, text) : sestavProdukty(nactiZdroj(text, profil.prvek), profil);
-  return vyfiltruj(vse, profil.brat);
+  return vyfiltruj(vse, profil.brat, profil.slova);
 }
 
 /** Popisky pro obrazovku mapování — v pořadí, jak se zobrazují. */

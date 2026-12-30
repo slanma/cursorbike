@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Bike, CalendarCheck, ChevronRight, Eye, Settings2, BatteryCharging, Wrench, Stethoscope, Store, ShieldCheck } from "lucide-react";
+import { ArrowRight, BatteryCharging, Bike, CalendarCheck, ChevronRight, Phone, Settings2, ShieldCheck, Stethoscope, Store, Tag, Wrench } from "lucide-react";
 import {
   Accordion,
   AccordionContent,
@@ -8,7 +8,9 @@ import {
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { ProductCard } from "@/components/ProductCard";
-import majitel from "@/assets/majitel-hero.jpg";
+import zastupna from "@/assets/kolo-trekking.jpg";
+import kolo from "@/assets/kolo-elektro-city.jpg";
+import { formatCena } from "@/lib/produkty";
 import { useVsechnyProdukty } from "@/lib/produkty-hook";
 import { kontakt } from "@/lib/kontakt";
 import { kanonicka } from "@/lib/seo";
@@ -32,6 +34,14 @@ export const Route = createFileRoute("/")({
   }),
   component: Home,
 });
+
+/** Čtyři cesty, kudy se zákazník vydá. Víc jich na úvodu není potřeba. */
+const cesty = [
+  { to: "/kola", ikona: Bike, nazev: "Kola", text: "Pánská, dámská, dětská" },
+  { to: "/elektrokola", ikona: BatteryCharging, nazev: "Elektrokola", text: "I s nízkým nástupem" },
+  { to: "/servis", ikona: Wrench, nazev: "Servis", text: "Opravy a repase baterií" },
+  { to: "/bazar", ikona: Tag, nazev: "Bazar", text: "Kola z druhé ruky" },
+] as const;
 
 const sluzby = [
   {
@@ -70,7 +80,7 @@ const vyhody = [
     ikona: Store,
     nazev: "Online e-shop & kamenná prodejna",
     body: [
-      "Široký výběr pro každého: prodáváme klasická jízdní kola, moderní elektrokola všech typů i elektrokoloběžky a cyklo brašny.",
+      "Široký výběr pro každého: prodáváme klasická jízdní kola, moderní elektrokola všech typů i cyklo brašny.",
       "Komfortní modely: specializujeme se mimo jiné na bezpečná elektrokola s nízkým nástupem pro snadné nasedání.",
       "Vyzkoušení zdarma: vše si můžete prohlédnout na e-shopu a osobně otestovat přímo na naší prodejně v Kravařích.",
     ],
@@ -102,54 +112,76 @@ function Home() {
   const vybrana = (oblibena.length ? oblibena : produkty).slice(0, 3);
   const vAkci = produkty.filter((p) => p.puvodniCena).slice(0, 3);
   const akcniNeboVybrane = vAkci.length ? vAkci : vybrana;
+  // Nahoru jde skutečné kolo s fotkou: přednost má označené pro úvod, pak skladem.
+  const sFotkou = produkty.filter((p) => p.obrazek !== zastupna && p.kategorie !== "doplnky");
+  const hlavni = sFotkou.find((p) => p.oblibene) ?? sFotkou.find((p) => p.skladem > 0) ?? sFotkou[0];
 
 
   return (
     <div>
-      {/* HERO */}
-      <section className="relative overflow-hidden bg-background">
-        <div className="grid items-stretch md:grid-cols-[55%_45%]">
-          <div className="relative min-h-[320px] md:min-h-[600px]">
-            <img
-              src={majitel}
-              alt="Majitel prodejny Cursorbike ve své dílně"
-              width={1600}
-              height={1104}
-              className="absolute inset-0 h-full w-full object-cover md:[clip-path:polygon(0_0,100%_0,88%_100%,0_100%)]"
-            />
-            <div className="absolute inset-y-0 right-0 hidden w-full md:block">
-              <div className="absolute inset-y-0 right-0 w-[13%] bg-primary/80 [clip-path:polygon(92%_0,100%_0,8%_100%,0_100%)]" />
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-center gap-6 px-6 py-12 md:py-20 md:pr-12">
-            <span className="inline-flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.2em] text-primary">
-              <span className="h-px w-8 bg-primary" />
-              Prodejna &amp; servis Kravaře
-            </span>
-            <h1 className="text-4xl font-bold uppercase leading-[1.05] md:text-5xl">
-              Cursorbike — vaše kolo
-              <br />
-              <span className="text-primary">v dobrých rukou</span>
+      {/* HERO — kolo z nabídky, žádný člověk z fotobanky */}
+      <section className="border-b bg-card">
+        <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 py-10 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] md:px-6 md:py-14">
+          <div className="grid gap-6">
+            <h1 className="text-5xl font-bold leading-[1.02] text-balance md:text-7xl">
+              Kola a elektrokola <span className="text-primary">v Kravařích</span>
             </h1>
-            <p className="max-w-md text-muted-foreground">
-              Osobní přístup, profesionální servis a vybraná kola přímo u nás v Kravařích. Poradíme vám s výběrem
-              i s tím, co vaše kolo právě potřebuje.
+            <p className="max-w-lg text-xl text-muted-foreground">
+              Vyberete si na webu, přijdete se projet a servis pak uděláme my. Poradíme i po telefonu.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild size="lg">
-                <Link to="/servis">
-                  <CalendarCheck className="h-5 w-5" /> Rezervujte si servis
-                </Link>
+              <Button asChild size="lg" className="h-14 px-8 text-lg">
+                <Link to="/kola">Vybrat kolo</Link>
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link to="/kola">
-                  <Eye className="h-5 w-5" /> Prohlédnout kola
-                </Link>
+              <Button asChild size="lg" variant="outline" className="h-14 px-8 text-lg">
+                <Link to="/elektrokola">Vybrat elektrokolo</Link>
               </Button>
             </div>
+            <a href={kontakt.telefonHref} className="inline-flex w-fit items-center gap-2 text-lg font-semibold hover:text-primary">
+              <Phone className="h-5 w-5 text-primary" /> {kontakt.telefon}
+            </a>
           </div>
+
+          {hlavni ? (
+            <Link to="/kolo/$slug" params={{ slug: hlavni.slug }} className="group grid gap-3">
+              <img
+                src={hlavni.obrazek}
+                onError={(e) => {
+                  // Fotka ze starého webu nebo od dodavatele může zmizet.
+                  if (!e.currentTarget.src.endsWith(zastupna)) e.currentTarget.src = zastupna;
+                }}
+                alt={hlavni.nazev}
+                width={900}
+                height={700}
+                className="aspect-[4/3] w-full rounded-xl bg-white object-contain"
+              />
+              <span className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+                <span className="text-lg font-semibold group-hover:text-primary">{hlavni.nazev}</span>
+                <span className="text-xl font-bold tabular-nums">{formatCena(hlavni.cena)}</span>
+              </span>
+            </Link>
+          ) : (
+            <img src={kolo} alt="Elektrokolo s nízkým nástupem" width={900} height={700} className="aspect-[4/3] w-full rounded-xl bg-white object-contain" />
+          )}
         </div>
+      </section>
+
+      {/* KAM DÁL */}
+      <section className="mx-auto grid max-w-7xl gap-4 px-4 py-8 sm:grid-cols-2 md:px-6 lg:grid-cols-4">
+        {cesty.map((c) => (
+          <Link
+            key={c.to}
+            to={c.to}
+            className="group flex items-center gap-4 rounded-xl border-2 bg-card p-5 transition-colors hover:border-primary"
+          >
+            <c.ikona className="h-10 w-10 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-2xl font-bold leading-tight">{c.nazev}</span>
+              <span className="text-muted-foreground">{c.text}</span>
+            </span>
+            <ArrowRight className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1 group-hover:text-primary" />
+          </Link>
+        ))}
       </section>
 
       {/* PROČ MY — hlavní výhody */}
@@ -251,7 +283,7 @@ function Home() {
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
           <div>
             <h2 className="section-title text-3xl">Vybraná kola & e-kola</h2>
-            <p className="mt-2 text-muted-foreground">Skladem v prodejně, připravená k okamžitému odvezení.</p>
+            <p className="mt-2 text-muted-foreground">Přijďte se podívat a vyzkoušet si je.</p>
           </div>
           <Button asChild variant="outline">
             <Link to="/kola">Celá nabídka</Link>

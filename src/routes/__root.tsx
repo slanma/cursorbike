@@ -6,6 +6,7 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  useRouterState,
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
@@ -137,21 +138,23 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  // Správa má vlastní hlavičku. Menu e-shopu by v ní jen mátlo.
+  const jeSprava = useRouterState({ select: (s) => /^\/admin(\/|$)/.test(s.location.pathname) });
 
   return (
     <QueryClientProvider client={queryClient}>
       <KosikProvider>
         <div className="flex min-h-screen flex-col">
-          <ListaSpravce />
-          <Header />
+          {!jeSprava && <ListaSpravce />}
+          {!jeSprava && <Header />}
           <main className="flex-1">
             {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
             <Outlet />
           </main>
-          <Footer />
+          {!jeSprava && <Footer />}
         </div>
         <Toaster />
-        <CookieLista />
+        {!jeSprava && <CookieLista />}
       </KosikProvider>
     </QueryClientProvider>
   );

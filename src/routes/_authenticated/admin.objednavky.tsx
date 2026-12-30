@@ -38,6 +38,7 @@ function SpravaObjednavek() {
     onSuccess: () => {
       toast.success("Stav objednávky změněn");
       qc.invalidateQueries({ queryKey: ["admin-objednavky"] });
+      qc.invalidateQueries({ queryKey: ["nove-veci"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });

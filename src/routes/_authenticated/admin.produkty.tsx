@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Bike, Download, Eye, EyeOff, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -99,6 +99,20 @@ function parametryNaText(parametry: ParametrSkupina[]): string {
     .join("\n\n");
 }
 
+/** Lidsky řekne, co bude na stránce produktu místo popisu. */
+function coUvidi(f: Formular): string {
+  const parametry = textNaParametry(f.parametry).some((x) => x.polozky.length);
+  if (f.popis.trim()) return parametry ? "váš popis a pod ním technické údaje." : "váš popis.";
+  if (parametry) return "jen tabulku technických údajů. Popis je prázdný, tak se nezobrazí.";
+  return "jen název, fotku a cenu. Pár vět popisu pomůže s prodejem.";
+}
+
+const bezHacku = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
 function SpravaProduktu() {
   const qc = useQueryClient();
   const [form, setForm] = useState<Formular | null>(null);
@@ -107,7 +121,7 @@ function SpravaProduktu() {
   const [hledani, setHledani] = useState("");
   const [filtrKategorie, setFiltrKategorie] = useState("");
   const [rychlyFiltr, setRychlyFiltr] = useState<"vse" | "web" | "skryte" | "bezfotky" | "bezpopisu" | "elektrokola" | "kola" | "doplnky">("vse");
-  const [ukazat, setUkazat] = useState(30);
+  const [ukazat, setUkazat] = useState(50);
   const [hromadnaKategorie, setHromadnaKategorie] = useState("");
   const [stahovaniPrubeh, setStahovaniPrubeh] = useState<string | null>(null);
 
@@ -171,7 +185,8 @@ function SpravaProduktu() {
     if (!vyhovuje(p, rychlyFiltr)) return false;
     if (filtrKategorie && p.kategorie_id !== filtrKategorie) return false;
     if (!hledani.trim()) return true;
-    return p.nazev.toLowerCase().includes(hledani.trim().toLowerCase());
+    const nazev = bezHacku(p.nazev);
+    return bezHacku(hledani).split(/\s+/).filter(Boolean).every((x) => nazev.includes(x));
   });
 
   const vsechnyVybrane = seznam.length > 0 && seznam.every((p) => vybrane.has(p.id));
@@ -274,6 +289,12 @@ function SpravaProduktu() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // Formulář je nahoře nad seznamem, bez posunutí by se zdálo, že se nic nestalo.
+  const formId = form ? (form.id ?? "novy") : null;
+  useEffect(() => {
+    if (formId) document.getElementById("formular")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [formId]);
+
   const upravit = (p: DbProdukt) =>
     setForm({
       id: p.id,
@@ -339,71 +360,38 @@ function SpravaProduktu() {
 
       {form && (
         <form
-          className="grid gap-4 rounded-lg border bg-card p-6 shadow-card"
+          id="formular"
+          className="grid scroll-mt-4 gap-6 rounded-lg border-2 border-primary bg-card p-6 text-lg shadow-card [&_input:not([type=checkbox],[type=radio])]:h-12 [&_input:not([type=checkbox],[type=radio])]:text-lg [&_label]:text-lg [&_textarea]:text-lg"
           onSubmit={(e) => {
             e.preventDefault();
             if (!form.nazev.trim()) {
               toast.error("Vyplňte název produktu");
               return;
             }
+            if (!(Number(form.cena) > 0)) {
+              toast.error("Napište cenu větší než nula");
+              return;
+            }
+            if (form.puvodni_cena && Number(form.puvodni_cena) <= Number(form.cena)) {
+              toast.error("Původní cena musí být vyšší než cena. Když zboží není v akci, nechte ji prázdnou.");
+              return;
+            }
             ulozit.mutate(form);
           }}
         >
-          <h3 className="section-title text-lg">{form.id ? "Úprava produktu" : "Nový produkt"}</h3>
+          <h3 className="section-title text-3xl">{form.id ? "Úprava produktu" : "Nový produkt"}</h3>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="grid gap-2">
-              <Label htmlFor="nazev">Název</Label>
-              <Input id="nazev" value={form.nazev} maxLength={120} onChange={(e) => setForm({ ...form, nazev: e.target.value })} required />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="slug">Adresa v URL (nepovinné)</Label>
-              <Input id="slug" value={form.slug} maxLength={120} placeholder={naSlug(form.nazev)} onChange={(e) => setForm({ ...form, slug: e.target.value })} />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="kat">Kategorie</Label>
-              <select
-                id="kat"
-                className="h-10 rounded-md border bg-background px-3 text-sm"
-                value={form.kategorie_id}
-                onChange={(e) => setForm({ ...form, kategorie_id: e.target.value })}
-              >
-                <option value="">— nezařazeno —</option>
-                {(kategorie.data ?? []).map((k) => (
-                  <option key={k.id} value={k.id}>
-                    {nazevSekce(k.sekce)} · {k.znacka ?? "—"} · {k.nazev}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="grid gap-2">
-                <Label htmlFor="cena">Cena (Kč)</Label>
-                <Input id="cena" type="number" min={0} value={form.cena} onChange={(e) => setForm({ ...form, cena: e.target.value })} required />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="puvodni">Původní cena</Label>
-                <Input id="puvodni" type="number" min={0} value={form.puvodni_cena} onChange={(e) => setForm({ ...form, puvodni_cena: e.target.value })} />
-              </div>
-            </div>
+          <div className="grid gap-2">
+            <Label htmlFor="nazev">Název</Label>
+            <Input id="nazev" value={form.nazev} maxLength={120} onChange={(e) => setForm({ ...form, nazev: e.target.value })} required />
           </div>
-
-          <div className="grid gap-4 rounded-lg border bg-surface p-4 sm:grid-cols-3">
-            <div className="grid gap-2 sm:col-span-3">
-              <Label htmlFor="velikosti">Velikosti rámu</Label>
-              <Input
-                id="velikosti"
-                value={form.velikosti}
-                placeholder="S, M, L, XL"
-                onChange={(e) => setForm({ ...form, velikosti: e.target.value })}
-              />
-              <p className="text-xs text-muted-foreground">
-                Oddělujte čárkou. Když necháte prázdné, zákazník velikost nevybírá (doplňky, dětská kola).
-                Jakmile je vyplněná, kolo nejde koupit bez zvolené velikosti.
-              </p>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="grid content-start gap-2">
+              <Label htmlFor="cena">Cena v Kč</Label>
+              <Input id="cena" type="number" min={1} value={form.cena} onChange={(e) => setForm({ ...form, cena: e.target.value })} required />
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="skladem">Skladem (ks)</Label>
+            <div className="grid content-start gap-2">
+              <Label htmlFor="skladem">Kolik kusů máte skladem</Label>
               <Input
                 id="skladem"
                 type="number"
@@ -412,37 +400,26 @@ function SpravaProduktu() {
                 onChange={(e) => setForm({ ...form, skladem: e.target.value })}
               />
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="ean">EAN / čárový kód</Label>
-              <Input
-                id="ean"
-                maxLength={20}
-                value={form.ean}
-                placeholder="8590000000000"
-                onChange={(e) => setForm({ ...form, ean: e.target.value })}
-              />
-            </div>
-            <label className="flex items-center gap-2 self-end pb-2 text-sm font-semibold">
-              <Switch
-                checked={form.na_objednavku}
-                onCheckedChange={(v) => setForm({ ...form, na_objednavku: v })}
-              />
-              Lze objednat i když není skladem
-            </label>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="kat">Kam zboží patří</Label>
+              <select
+                id="kat"
+                className="min-h-12 rounded-md border border-input bg-background px-3 text-lg"
+                value={form.kategorie_id}
+                onChange={(e) => setForm({ ...form, kategorie_id: e.target.value })}
+              >
+                <option value="">— zatím nikam —</option>
+                {(kategorie.data ?? []).map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {nazevSekce(k.sekce)} · {k.znacka ?? "—"} · {k.nazev}
+                  </option>
+                ))}
+              </select>
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="kratky">Krátký popis (do výpisu)</Label>
-            <Input id="kratky" maxLength={200} value={form.kratky} onChange={(e) => setForm({ ...form, kratky: e.target.value })} />
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="popis">Popis</Label>
-            <Textarea id="popis" rows={4} maxLength={4000} value={form.popis} onChange={(e) => setForm({ ...form, popis: e.target.value })} />
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="foto">Fotka produktu</Label>
+            <Label htmlFor="foto">Hlavní fotka</Label>
             <Input
               id="foto"
               type="file"
@@ -469,7 +446,74 @@ function SpravaProduktu() {
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="galerie">Další fotky do galerie</Label>
+            <Label htmlFor="popis">Popis</Label>
+            <Textarea id="popis" rows={6} maxLength={4000} value={form.popis} onChange={(e) => setForm({ ...form, popis: e.target.value })} />
+            <p className="rounded-lg bg-surface p-3 text-base">
+              <b>Co uvidí zákazník:</b> {coUvidi(form)}
+            </p>
+          </div>
+
+          <fieldset className="grid gap-3">
+            <legend className="mb-2 text-lg font-bold">Mají ho zákazníci vidět?</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  [true, "Ano, ukázat na webu", "Zákazníci ho najdou a můžou objednat."],
+                  [false, "Ne, zatím schovat", "Uvidíte ho jen vy tady ve správě."],
+                ] as const
+              ).map(([hodnota, nazev, vysvetleni]) => (
+                <label
+                  key={nazev}
+                  className={`flex cursor-pointer items-start gap-4 rounded-lg border-2 p-4 ${form.aktivni === hodnota ? "border-primary bg-accent" : "hover:border-primary"}`}
+                >
+                  <input
+                    type="radio"
+                    name="videt"
+                    className="mt-1 h-6 w-6 accent-[var(--primary)]"
+                    checked={form.aktivni === hodnota}
+                    onChange={() => setForm({ ...form, aktivni: hodnota })}
+                  />
+                  <span>
+                    <span className="block text-lg font-bold">{nazev}</span>
+                    <span className="text-base text-muted-foreground">{vysvetleni}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <details className="rounded-xl border-2 p-5">
+            <summary className="cursor-pointer text-xl font-bold">
+              Další nastavení <span className="font-normal text-muted-foreground">(nic z toho nemusíte vyplňovat)</span>
+            </summary>
+            <div className="mt-5 grid gap-6">
+              <div className="grid gap-2">
+                <Label htmlFor="puvodni">Původní cena v Kč, když je zboží v akci</Label>
+                <Input id="puvodni" type="number" min={0} value={form.puvodni_cena} onChange={(e) => setForm({ ...form, puvodni_cena: e.target.value })} />
+                <p className="text-base text-muted-foreground">Na webu bude přeškrtnutá. Musí být vyšší než cena nahoře.</p>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="velikosti">Velikosti</Label>
+                <Input
+                  id="velikosti"
+                  value={form.velikosti}
+                  placeholder="např. S, M, L, XL"
+                  onChange={(e) => setForm({ ...form, velikosti: e.target.value })}
+                />
+                <p className="text-base text-muted-foreground">
+                  Oddělte je čárkou. Když je vyplníte, zákazník si před objednáním musí velikost vybrat.
+                </p>
+              </div>
+              <label className="flex items-center gap-3 text-lg font-semibold">
+                <Switch checked={form.na_objednavku} onCheckedChange={(v) => setForm({ ...form, na_objednavku: v })} />
+                Jde objednat, i když není skladem
+              </label>
+              <label className="flex items-center gap-3 text-lg font-semibold">
+                <Switch checked={form.oblibene} onCheckedChange={(v) => setForm({ ...form, oblibene: v })} />
+                Ukázat na úvodní stránce
+              </label>
+          <div className="grid gap-2">
+            <Label htmlFor="galerie">Další fotky<span className="font-normal text-muted-foreground"> (nemusíte)</span></Label>
             <Input
               id="galerie"
               type="file"
@@ -512,45 +556,55 @@ function SpravaProduktu() {
             )}
           </div>
 
+              <div className="grid gap-2">
+                <Label htmlFor="kratky">Jedna věta do seznamu zboží</Label>
+                <Input id="kratky" maxLength={200} value={form.kratky} onChange={(e) => setForm({ ...form, kratky: e.target.value })} />
+              </div>
           <div className="grid gap-2">
-            <Label htmlFor="prokoho">Pro koho je vhodné (každý bod na nový řádek)</Label>
+            <Label htmlFor="prokoho">Pro koho se hodí<span className="font-normal text-muted-foreground"> (nemusíte)</span></Label>
+            <p className="text-muted-foreground">Každý bod napište na nový řádek.</p>
             <Textarea id="prokoho" rows={4} value={form.pro_koho} onChange={(e) => setForm({ ...form, pro_koho: e.target.value })} />
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="neni">Pro koho není vhodné</Label>
+            <Label htmlFor="neni">Pro koho se nehodí<span className="font-normal text-muted-foreground"> (nemusíte)</span></Label>
             <Input id="neni" maxLength={300} value={form.neni_pro_koho} onChange={(e) => setForm({ ...form, neni_pro_koho: e.target.value })} />
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="param">Parametry</Label>
-            <Textarea
-              id="param"
-              rows={8}
-              value={form.parametry}
-              placeholder={"# Pohon a baterie\nMotor: Středový, 250 W\nBaterie: 630 Wh\n\n# Rám\nVelikosti: S / M / L"}
-              onChange={(e) => setForm({ ...form, parametry: e.target.value })}
-            />
-            <p className="text-xs text-muted-foreground">
-              Řádek začínající „#" je nadpis tabulky, ostatní řádky se píší jako „Popisek: hodnota".
-            </p>
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="param">Technické údaje</Label>
+                <Textarea
+                  id="param"
+                  rows={8}
+                  value={form.parametry}
+                  placeholder={"např.\nMotor: Středový, 250 W\nBaterie: 630 Wh\nMateriál: hliník"}
+                  onChange={(e) => setForm({ ...form, parametry: e.target.value })}
+                />
+                <p className="text-base text-muted-foreground">
+                  Každý údaj na nový řádek, mezi název a hodnotu dejte dvojtečku. Řádek, který začíná znakem #, je nadpis.
+                </p>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="ean">Čárový kód</Label>
+                <Input id="ean" maxLength={20} value={form.ean} onChange={(e) => setForm({ ...form, ean: e.target.value })} />
+                <p className="text-base text-muted-foreground">Podle něj web pozná stejné zboží u dodavatele.</p>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="slug">Adresa stránky produktu</Label>
+                <Input id="slug" value={form.slug} maxLength={120} placeholder={naSlug(form.nazev)} onChange={(e) => setForm({ ...form, slug: e.target.value })} />
+                <p className="text-base text-muted-foreground">
+                  Vytvoří se sama z názvu. U zboží, které už na webu je, ji neměňte, jinak přestanou fungovat staré odkazy.
+                </p>
+              </div>
+            </div>
+          </details>
 
-          <div className="flex flex-wrap gap-6">
-            <label className="flex items-center gap-2 text-sm font-semibold">
-              <Switch checked={form.oblibene} onCheckedChange={(v) => setForm({ ...form, oblibene: v })} /> Označit jako oblíbené
-            </label>
-            <label className="flex items-center gap-2 text-sm font-semibold">
-              <Switch checked={form.aktivni} onCheckedChange={(v) => setForm({ ...form, aktivni: v })} /> Zobrazit na webu
-            </label>
-          </div>
-
-          <div className="flex gap-3">
-            <Button type="submit" disabled={ulozit.isPending || nahrava}>
-              Uložit
-            </Button>
-            <Button type="button" variant="outline" onClick={() => setForm(null)}>
-              Zrušit
+          <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap gap-3 rounded-b-lg border-t-2 bg-card px-6 py-4">
+            <button type="submit" className="tlacitko-hlavni" disabled={ulozit.isPending || nahrava}>
+              {ulozit.isPending ? "Ukládám…" : nahrava ? "Nahrávám fotku…" : "Uložit"}
+            </button>
+            <Button type="button" variant="outline" className="min-h-14 px-7 text-lg" onClick={() => setForm(null)}>
+              Zavřít bez uložení
             </Button>
           </div>
         </form>
@@ -568,7 +622,7 @@ function SpravaProduktu() {
             value={hledani}
             onChange={(e) => {
               setHledani(e.target.value);
-              setUkazat(30);
+              setUkazat(50);
             }}
             placeholder="Najít produkt — napište kus názvu, třeba Liberty"
             className="min-h-14 w-full rounded-xl border-2 bg-card pl-14 pr-4 text-xl"
@@ -595,7 +649,7 @@ function SpravaProduktu() {
                 type="button"
                 onClick={() => {
                   setRychlyFiltr(klic);
-                  setUkazat(30);
+                  setUkazat(50);
                 }}
                 className={`min-h-12 rounded-full border-2 px-5 text-lg font-semibold ${rychlyFiltr === klic ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-primary"}`}
               >
@@ -624,7 +678,7 @@ function SpravaProduktu() {
 
       {vybrane.size > 0 && (
         <div className="sticky top-2 z-10 grid gap-3 rounded-lg border-2 border-primary bg-card p-4 shadow-card">
-          <p className="font-bold">Vybráno {vybrane.size} kol — co s nimi?</p>
+          <p className="font-bold">Vybráno: {vybrane.size}. Co s nimi?</p>
           {stahovaniPrubeh && <p className="text-sm text-muted-foreground">{stahovaniPrubeh}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => hromadne.mutate("zobrazit")} disabled={hromadne.isPending}>
@@ -648,7 +702,7 @@ function SpravaProduktu() {
               size="sm"
               variant="outline"
               onClick={() => {
-                if (confirm(`Opravdu smazat ${vybrane.size} kol? Tohle už nejde vzít zpět.`))
+                if (confirm(`Opravdu smazat vybrané produkty (${vybrane.size})? Tohle už nejde vzít zpět.`))
                   hromadne.mutate("smazat");
               }}
               disabled={hromadne.isPending}
@@ -690,6 +744,7 @@ function SpravaProduktu() {
       <div className="grid gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-lg text-muted-foreground">
+            Zaškrtněte víc produktů a můžete je najednou ukázat, schovat nebo přesunout.{" "}
             {seznam.length === (produkty.data ?? []).length ? sklonuj(seznam.length, "produkt", "produkty", "produktů") : `${seznam.length} z ${sklonuj((produkty.data ?? []).length, "produktu", "produktů", "produktů")}`}
           </p>
           {seznam.length > 0 && (
@@ -700,7 +755,7 @@ function SpravaProduktu() {
                 checked={vsechnyVybrane}
                 onChange={() => setVybrane(vsechnyVybrane ? new Set() : new Set(seznam.map((p) => p.id)))}
               />
-              Vybrat všechna zobrazená
+              Vybrat všechna najednou
             </label>
           )}
         </div>
@@ -740,7 +795,7 @@ function SpravaProduktu() {
                   <span
                     className={`rounded-full px-3 py-0.5 text-sm font-bold ${p.aktivni ? "bg-accent text-accent-foreground" : "bg-surface text-muted-foreground"}`}
                   >
-                    {p.aktivni ? "Na webu" : "Skryté"}
+                    {p.aktivni ? "Zákazníci ho vidí" : "Schované"}
                   </span>
                   {(p.skladem ?? 0) > 0 && <span className="text-sm text-muted-foreground">skladem {p.skladem} ks</span>}
                 </p>
@@ -756,24 +811,24 @@ function SpravaProduktu() {
                   onClick={async () => {
                     const { error } = await supabase.from("produkty").update({ aktivni: !p.aktivni }).eq("id", p.id);
                     if (error) return void toast.error(error.message);
-                    toast.success(p.aktivni ? "Skryto z webu." : "Je na webu.");
+                    toast.success(p.aktivni ? "Schováno, zákazníci ho nevidí." : "Zákazníci ho teď vidí.");
                     qc.invalidateQueries({ queryKey: ["admin-produkty"] });
                     qc.invalidateQueries({ queryKey: ["verejne-produkty"] });
                   }}
                 >
                   {p.aktivni ? <EyeOff className="mr-2 h-5 w-5" /> : <Eye className="mr-2 h-5 w-5" />}
-                  {p.aktivni ? "Skrýt" : "Zveřejnit"}
+                  {p.aktivni ? "Schovat" : "Ukázat na webu"}
                 </Button>
                 <Button
                   size="lg"
                   variant="ghost"
-                  className="min-h-12 px-3"
+                  className="min-h-12 border-l px-4 text-lg text-destructive hover:bg-destructive/10 hover:text-destructive"
                   aria-label={`Smazat ${p.nazev}`}
                   onClick={() => {
                     if (confirm(`Opravdu smazat „${p.nazev}"? Tohle už nejde vzít zpět.`)) smazat.mutate(p.id);
                   }}
                 >
-                  <Trash2 className="h-5 w-5 text-destructive" />
+                  <Trash2 className="mr-1 h-5 w-5" /> Smazat
                 </Button>
               </div>
             </div>
@@ -783,10 +838,10 @@ function SpravaProduktu() {
         {seznam.length > ukazat && (
           <button
             type="button"
-            onClick={() => setUkazat(ukazat + 30)}
+            onClick={() => setUkazat(ukazat + 50)}
             className="min-h-14 rounded-xl border-2 bg-card text-lg font-semibold hover:border-primary"
           >
-            Ukázat další ({Math.min(30, seznam.length - ukazat)})
+            Ukázat další ({Math.min(50, seznam.length - ukazat)})
           </button>
         )}
 
@@ -809,10 +864,10 @@ function DoplnitPopisy({ pocet }: { pocet: number }) {
     <div className="flex flex-wrap items-center gap-4 rounded-xl border-2 border-amber-300 bg-amber-50 p-5 text-amber-950">
       <p className="min-w-0 flex-[1_1_320px] text-lg">
         <b>{sklonuj(pocet, "produkt nemá", "produkty nemají", "produktů nemá")} popis.</b> Zákazník pak vidí jen cenu.
-        Popisy, ceny i fotky si web vezme ze starého webu sám.
+        Web je umí vzít ze starého webu. Nejdřív uvidíte, co se převezme.
       </p>
       <Link to="/admin/stary-web" className="inline-flex min-h-14 items-center rounded-lg bg-primary px-6 text-lg font-bold text-primary-foreground">
-        Převzít starý web
+        Podívat se
       </Link>
     </div>
   );

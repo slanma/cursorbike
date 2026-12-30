@@ -119,7 +119,7 @@ function PrevzetiStarehoWebu() {
         <h2 className="section-title text-4xl md:text-5xl">Převzít starý web</h2>
         <p className="mt-2 text-xl text-muted-foreground">
           Než přepneme doménu, vezmeme ze starého webu všechno: ceny i akce, popisy, všechny fotky a kola, která
-          přibyla. Pak stáhnete feedy od dodavatelů a kola se s nimi propojí.
+          přibyla. Pak stáhnete zboží od dodavatelů a kola se s nimi propojí.
         </p>
       </div>
 
@@ -133,7 +133,7 @@ function PrevzetiStarehoWebu() {
             type="button"
             disabled={!!prubeh}
             onClick={() => void nacist()}
-            className="min-h-14 w-fit rounded-lg bg-primary px-8 text-xl font-bold text-primary-foreground disabled:opacity-60"
+            className="min-h-14 w-fit rounded-lg bg-primary px-8 text-xl font-bold text-primary-foreground disabled:bg-disabled disabled:text-disabled-foreground disabled:cursor-not-allowed"
           >
             {prubeh ?? "Přečíst starý web"}
           </button>
@@ -190,7 +190,7 @@ function PrevzetiStarehoWebu() {
             type="button"
             disabled={!!prubeh}
             onClick={() => void prevzit()}
-            className="min-h-16 rounded-lg bg-primary px-8 text-2xl font-bold text-primary-foreground disabled:opacity-60"
+            className="min-h-16 rounded-lg bg-primary px-8 text-2xl font-bold text-primary-foreground disabled:bg-disabled disabled:text-disabled-foreground disabled:cursor-not-allowed"
           >
             {prubeh ?? "Převzít"}
           </button>

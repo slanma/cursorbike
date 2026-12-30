@@ -70,11 +70,50 @@ export function shrnSkupiny(produkty: FeedProdukt[]): SkupinaZbozi[] {
 /** Výchozí výběr: kola a elektrokola ano, ostatní ne. */
 export const vychoziVyber = (skupiny: SkupinaZbozi[]) => skupiny.filter((s) => s.druh !== "ostatni").map((s) => s.klic);
 
+/** Výběr podle slov: „jen Bosch, Shimano" nebo „bez dětské". Slova se oddělují čárkou. */
+export type VyberSlovy = { jen?: string; bez?: string };
+
+const bezHacku = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+const naSlova = (t?: string) =>
+  bezHacku(t ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** Všechno, v čem se slova hledají: název, barva, značka, kategorie a parametry. */
+const textProduktu = (p: FeedProdukt) =>
+  bezHacku(
+    [
+      p.nazev,
+      p.barva,
+      p.znacka,
+      p.kategorieFeed,
+      ...(p.parametry ?? []).flatMap((s) => s.polozky.map((x) => `${x.label} ${x.hodnota}`)),
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+
 /** Nechá jen zboží, které obchodník chce brát. */
-export function vyfiltruj(vysledek: FeedVysledek, brat?: string[]): FeedVysledek {
-  if (!brat) return vysledek;
-  const chci = new Set(brat);
-  return { ...vysledek, produkty: vysledek.produkty.filter((p) => chci.has(skupinaProduktu(p).klic)) };
+export function vyfiltruj(vysledek: FeedVysledek, brat?: string[], slova?: VyberSlovy): FeedVysledek {
+  const chci = brat ? new Set(brat) : null;
+  const jen = naSlova(slova?.jen);
+  const bez = naSlova(slova?.bez);
+  if (!chci && !jen.length && !bez.length) return vysledek;
+  return {
+    ...vysledek,
+    produkty: vysledek.produkty.filter((p) => {
+      if (chci && !chci.has(skupinaProduktu(p).klic)) return false;
+      if (!jen.length && !bez.length) return true;
+      const text = textProduktu(p);
+      return (!jen.length || jen.some((s) => text.includes(s))) && !bez.some((s) => text.includes(s));
+    }),
+  };
 }
 
 const naSlug = (text: string) =>

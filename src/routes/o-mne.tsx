@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import majitel from "@/assets/majitel-hero.jpg";
+import kolo from "@/assets/kolo-elektro-city.jpg";
 import { drobkyLd, jsonLdScript, kanonicka } from "@/lib/seo";
 
 export const Route = createFileRoute("/o-mne")({
@@ -54,11 +54,11 @@ function OMne() {
       <section className="mx-auto max-w-7xl px-4 py-16 md:px-6">
         <div className="grid gap-10 rounded-lg border bg-card p-6 shadow-card md:grid-cols-[320px_minmax(0,1fr)] md:p-10">
           <img
-            src={majitel}
-            alt="Majitel prodejny Cursorbike ve své dílně"
+            src={kolo}
+            alt="Elektrokolo s nízkým nástupem"
             width={1600}
             height={1104}
-            className="h-72 w-full rounded-lg object-cover md:h-full"
+            className="h-72 w-full rounded-lg bg-white object-contain md:h-full"
           />
           <div>
             <h2 className="section-title text-3xl">Kolům se věnujeme přes dvacet let</h2>

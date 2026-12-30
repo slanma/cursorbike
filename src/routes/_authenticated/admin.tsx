@@ -5,6 +5,7 @@ import { Bike, CircleHelp, ClipboardList, ExternalLink, House, LogOut, Settings,
 import { supabase } from "@/integrations/supabase/client";
 import { zjistiSpravce } from "@/lib/admin.functions";
 import { Button } from "@/components/ui/button";
+import { useNoveVeci } from "@/lib/stav-zbozi";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   component: AdminLayout,
@@ -70,6 +71,14 @@ function AdminLayout() {
   const overit = useServerFn(zjistiSpravce);
   const { data, isLoading } = useQuery({ queryKey: ["je-spravce"], queryFn: () => overit({}) });
 
+  const nove = useNoveVeci().data;
+  /** Kolik nového čeká — u podstránky i součet u hlavní položky. */
+  const pocetNovych: Record<string, number> = {
+    "/admin/objednavky": nove?.objednavky ?? 0,
+    "/admin/servis": nove?.servis ?? 0,
+    "/admin/zpravy": nove?.zpravy ?? 0,
+  };
+
   if (isLoading) {
     return <div className="mx-auto max-w-5xl px-4 py-20 text-muted-foreground md:px-6">Načítáme správu…</div>;
   }
@@ -101,78 +110,94 @@ function AdminLayout() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 text-lg md:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="section-title text-3xl">Správa obchodu</h1>
-          {prihlasenyEmail && <p className="mt-1 text-base text-muted-foreground">Přihlášeni jako {prihlasenyEmail}</p>}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link
-            to="/admin"
-            hash="pomoc"
-            className="inline-flex min-h-12 items-center gap-2 rounded-lg bg-amber-100 px-5 font-bold text-amber-950 hover:bg-amber-200"
-          >
-            <CircleHelp className="h-5 w-5" /> Nevím si rady
-          </Link>
-          <a
-            href="/"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-12 items-center gap-2 rounded-lg border-2 px-5 font-semibold hover:border-primary"
-          >
-            <ExternalLink className="h-5 w-5" /> Otevřít web
-          </a>
-          <Button
-            variant="outline"
-            className="min-h-12 px-5 text-base"
-            onClick={async () => {
-              await supabase.auth.signOut();
-              navigate({ to: "/" });
-            }}
-          >
-            <LogOut className="mr-2 h-5 w-5" /> Odhlásit se
-          </Button>
-        </div>
-      </div>
-
-      <nav aria-label="Hlavní menu správy" className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {skupiny.map((s) => {
-          const je = s === aktivni;
-          return (
+    <div className="sprava min-h-screen bg-background text-lg">
+      <header className="border-b bg-card">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 md:px-6">
+          <div>
+            <p className="text-2xl font-bold">Správa obchodu Cursorbike</p>
+            {prihlasenyEmail && <p className="text-base text-muted-foreground">Přihlášeni jako {prihlasenyEmail}</p>}
+          </div>
+          <div className="flex flex-wrap gap-2">
             <Link
-              key={s.to}
-              to={s.to}
-              aria-current={je ? "page" : undefined}
-              className={`inline-flex min-h-14 items-center justify-center gap-2 rounded-lg border-2 px-4 text-lg font-bold transition-colors ${
-                je ? "border-primary bg-primary text-primary-foreground" : "hover:border-primary hover:bg-primary/5"
-              }`}
+              to="/admin"
+              hash="pomoc"
+              className="inline-flex min-h-12 items-center gap-2 rounded-lg bg-amber-100 px-5 font-bold text-amber-950 hover:bg-amber-200"
             >
-              <s.icon className="h-5 w-5" />
-              {s.label}
+              <CircleHelp className="h-5 w-5" /> Nevím si rady
             </Link>
-          );
-        })}
-      </nav>
+            <a
+              href="/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-12 items-center gap-2 rounded-lg border-2 px-5 font-semibold hover:border-primary"
+            >
+              <ExternalLink className="h-5 w-5" /> Zobrazit web
+            </a>
+            <button
+              type="button"
+              className="inline-flex min-h-12 items-center gap-2 rounded-lg px-4 font-semibold hover:bg-surface"
+              onClick={async () => {
+                await supabase.auth.signOut();
+                navigate({ to: "/" });
+              }}
+            >
+              <LogOut className="h-5 w-5" /> Odhlásit se
+            </button>
+          </div>
+        </div>
 
-      {aktivni.pod.length > 0 && (
-        <nav aria-label={`Podmenu ${aktivni.label}`} className="mt-3 flex flex-wrap gap-2">
-          {aktivni.pod.map((p) => (
-            <Link
-              key={p.to}
-              to={p.to}
-              className="inline-flex min-h-11 items-center rounded-full border px-4 text-base font-semibold hover:border-primary"
-              activeProps={{ className: "border-primary bg-accent text-accent-foreground" }}
-            >
-              {p.label}
-            </Link>
-          ))}
+        <nav aria-label="Hlavní menu správy" className="mx-auto grid max-w-6xl grid-cols-2 gap-2 px-4 pb-4 sm:grid-cols-5 md:px-6">
+          {skupiny.map((sk) => {
+            const je = sk === aktivni;
+            const novych = sk.pod.reduce((n, p) => n + (pocetNovych[p.to] ?? 0), 0);
+            return (
+              <Link
+                key={sk.to}
+                to={sk.to}
+                aria-current={je ? "page" : undefined}
+                className={`inline-flex min-h-14 items-center justify-center gap-2 rounded-lg border-2 px-3 text-lg font-bold transition-colors ${
+                  je ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-primary hover:bg-primary/5"
+                }`}
+              >
+                <sk.icon className="h-5 w-5 shrink-0" />
+                {sk.label}
+                <Pocitadlo pocet={novych} />
+              </Link>
+            );
+          })}
         </nav>
-      )}
+      </header>
 
-      <div className="mt-8">
+      <div className="mx-auto max-w-6xl px-4 py-6 md:px-6">
+        {aktivni.pod.length > 0 && (
+          <nav aria-label={`Podmenu ${aktivni.label}`} className="mb-8 flex flex-wrap gap-x-1 border-b-2">
+            {aktivni.pod
+              .filter((p) => p.to !== "/admin/stary-web" || !nove?.staryWebPrevzat || cesta.startsWith("/admin/stary-web"))
+              .map((p) => (
+              <Link
+                key={p.to}
+                to={p.to}
+                className="-mb-0.5 inline-flex min-h-14 items-center gap-2 border-b-4 border-transparent px-4 text-lg font-semibold hover:border-primary/40"
+                activeProps={{ className: "!border-primary font-bold text-primary", "aria-current": "page" }}
+              >
+                {p.label}
+                <Pocitadlo pocet={pocetNovych[p.to] ?? 0} />
+              </Link>
+            ))}
+          </nav>
+        )}
         <Outlet />
       </div>
     </div>
+  );
+}
+
+function Pocitadlo({ pocet }: { pocet: number }) {
+  if (!pocet) return null;
+  return (
+    <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-destructive px-2 text-base font-bold tabular-nums text-white">
+      {pocet > 99 ? "99+" : pocet}
+      <span className="sr-only"> nových</span>
+    </span>
   );
 }

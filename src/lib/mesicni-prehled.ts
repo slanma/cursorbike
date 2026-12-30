@@ -13,6 +13,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { nactiKategorie, nactiMapovani, nactiProfily } from "@/lib/eshop";
 import type { FeedProdukt } from "@/lib/feed";
 import {
+  hledacDuplicit,
   navrhniMapovani,
   provedImport,
   sestavPlan,
@@ -21,7 +22,8 @@ import {
   type PlanRadek,
 } from "@/lib/feed-import";
 import { zpracujProfil } from "@/lib/feed-univerzalni";
-import { cenaPodlePravidla, nactiPravidla, pravidloPro } from "@/lib/ceny";
+import { cenaPodlePravidla, maVlastniCenu, nactiPravidla, pravidloPro, ulozPosledniZmenu, zapisCeny } from "@/lib/ceny";
+import { nactiVse } from "@/lib/nacti-vse";
 import { zaradAutomaticky } from "@/lib/vyber-zbozi";
 import { najdiStareKolo } from "@/lib/propojeni";
 import { ulozMapovani } from "@/lib/eshop";
@@ -42,6 +44,8 @@ export type MesicniPrehled = {
   nova: NoveKolo[];
   /** Nová kola z kategorií, které ještě nejsou přiřazené — řeší se v Importu. */
   novaBezKategorie: number;
+  /** Stejné zboží už je na webu od jiného dodavatele. */
+  duplicit: number;
   zmizela: ZmizeleKolo[];
   ceny: NovaCena[];
   /** Aktualizace skladu a EAN u kol, která už na webu jsou. */
@@ -69,15 +73,22 @@ export async function pripravPrehled(
     nactiMapovani(),
     nactiKategorie(),
     nactiPravidla(),
-    supabase.from("produkty").select("id, slug, nazev, cena, cena_feed, cena_rucne, aktivni, dodavatel, dodavatel_kod, ean"),
+    nactiVse<Existujici>((od, po) =>
+      supabase
+        .from("produkty")
+        .select("id, slug, nazev, cena, puvodni_cena, cena_feed, cena_rucne, aktivni, dodavatel, dodavatel_kod, ean, varianty")
+        .order("id")
+        .range(od, po),
+    ),
   ]);
-  if (db.error) throw db.error;
-  const existujici = (db.data ?? []) as Existujici[];
+  const existujici = db;
+  const duplicity = hledacDuplicit(existujici);
   const nase = kategorie.map((k) => ({ id: k.id, nazev: k.nazev, sekce: k.sekce, znacka: k.znacka }));
 
   const vysledek: MesicniPrehled = {
     nova: [],
     novaBezKategorie: 0,
+    duplicit: 0,
     zmizela: [],
     ceny: [],
     aktualizace: [],
@@ -108,7 +119,8 @@ export async function pripravPrehled(
       Object.assign(ulozene, mapovani);
       await ulozMapovani(ulozene);
     }
-    const plan = sestavPlan({ dodavatel: profil.id, produkty, upozorneni: [], polozekVeFeedu: produkty.length }, existujici, mapovani);
+    const plan = sestavPlan({ dodavatel: profil.id, produkty, upozorneni: [], polozekVeFeedu: produkty.length }, existujici, mapovani, duplicity);
+    vysledek.duplicit += plan.duplicit;
     const pravidlo = pravidloPro(pravidla, profil.id);
 
     for (const r of plan.radky) {
@@ -127,7 +139,7 @@ export async function pripravPrehled(
       } else if (r.akce === "aktualizace") {
         vysledek.aktualizace.push(r);
         const e = existujici.find((x) => x.id === r.id);
-        if (e && !e.cena_rucne && r.cena > 0) {
+        if (e && !maVlastniCenu({ cena_rucne: e.cena_rucne, puvodni_cena: e.puvodni_cena ?? null }) && r.cena > 0) {
           const nova = cenaPodlePravidla(r.cena, pravidlo);
           if (nova > 0 && nova !== e.cena) {
             vysledek.ceny.push({ id: e.id, nazev: e.nazev, dodavatel: profil.nazev, cenaTed: e.cena, cenaNova: nova });
@@ -166,7 +178,7 @@ export async function ulozPrehled(
   for (const n of propojovana) {
     const { error } = await supabase
       .from("produkty")
-      .update({ dodavatel: n.radek.produkt.dodavatel, dodavatel_kod: n.radek.produkt.kod })
+      .update({ dodavatel: n.radek.produkt.dodavatel, dodavatel_kod: n.radek.produkt.kod, cena_rucne: true })
       .eq("id", n.uzNaWebuId!);
     if (error) throw error;
   }
@@ -180,7 +192,7 @@ export async function ulozPrehled(
     novych: radky.filter((r) => r.akce === "novy").length,
     aktualizaci: prehled.aktualizace.length + propojovana.length,
     preskocenych: 0,
-    zmenyCen: 0,
+    duplicit: 0,
   };
   const { novych } = await provedImport(plan, prehled.existujici, hlaska);
 
@@ -191,12 +203,14 @@ export async function ulozPrehled(
     skryto++;
   }
 
-  let cen = 0;
-  for (const c of prehled.ceny.filter((x) => odpovedi.prevzitCenu.has(x.id))) {
-    const { error } = await supabase.from("produkty").update({ cena: c.cenaNova }).eq("id", c.id);
-    if (error) throw error;
-    cen++;
+  const zmeny = prehled.ceny
+    .filter((x) => odpovedi.prevzitCenu.has(x.id))
+    .map((c) => ({ id: c.id, nazev: c.nazev, puvodni: c.cenaTed, nova: c.cenaNova }));
+  if (zmeny.length) {
+    await ulozPosledniZmenu({ kdy: new Date().toISOString(), popis: "Měsíční přehled od dodavatelů", zmeny });
+    await zapisCeny(zmeny);
   }
+  const cen = zmeny.length;
 
   await ulozPosledniPrehled(new Date().toISOString());
   return { pridano: novych, skryto, cen };

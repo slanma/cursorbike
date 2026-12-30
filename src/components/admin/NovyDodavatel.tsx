@@ -118,7 +118,7 @@ export function NovyDodavatel({
     }
     setZnamy(null);
     const z = nactiZdroj(t, puvodni?.prvek);
-    if (!z.polozky.length) throw new Error("Ve feedu jsme nenašli žádné produkty.");
+    if (!z.polozky.length) throw new Error("V odkazu jsme nenašli žádné produkty.");
     setText(t);
     setZdroj(z);
     // U úpravy se nechá to, co už bylo nastavené; jinak program navrhne sám.
@@ -128,14 +128,14 @@ export function NovyDodavatel({
 
   const nactiOdkaz = async () => {
     if (!url.trim()) {
-      toast.error("Vložte odkaz na feed");
+      toast.error("Vložte odkaz na zboží od dodavatele");
       return;
     }
     setNacita(true);
     try {
       prijmiText(await nactiZOdkazu(url.trim()), url.trim());
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Feed se nepodařilo načíst");
+      toast.error(e instanceof Error ? e.message : "Zboží se nepodařilo načíst");
     } finally {
       setNacita(false);
     }
@@ -177,10 +177,14 @@ export function NovyDodavatel({
     if (brat === null && skupiny.length) setBrat(vychoziVyber(skupiny));
   }, [brat, skupiny]);
 
+  const [jen, setJen] = useState(puvodni?.slova?.jen ?? "");
+  const [bez, setBez] = useState(puvodni?.slova?.bez ?? "");
+  const slova = useMemo(() => ({ jen: jen.trim(), bez: bez.trim() }), [jen, bez]);
+
   /** Jen to, co obchodník chce brát. */
-  const nahled = useMemo(() => (vse ? vyfiltruj(vse, brat ?? undefined) : null), [vse, brat]);
+  const nahled = useMemo(() => (vse ? vyfiltruj(vse, brat ?? undefined, slova) : null), [vse, brat, slova]);
   // Za kolik prodávat — nastaví se rovnou tady, ať se kola stáhnou už s cenou.
-  const [procento, setProcento] = useState<number | null>(0);
+  const [procento, setProcento] = useState<number | null>(puvodni ? null : 0);
   const [na990, setNa990] = useState(true);
   const [vlastni, setVlastni] = useState("");
   const [ukladam, setUkladam] = useState(false);
@@ -222,13 +226,14 @@ export function NovyDodavatel({
       ...(url.trim() ? { url: url.trim() } : {}),
       ...(zdroj?.prvek ? { prvek: zdroj.prvek } : {}),
       ...(brat ? { brat } : {}),
+      slova,
       upraveno: new Date().toISOString(),
     };
     setUkladam(true);
     try {
       await onUlozit(
         finalni,
-        vyfiltruj(znamy ?? sestavProdukty(zdroj!, finalni), brat ?? undefined),
+        vyfiltruj(znamy ?? sestavProdukty(zdroj!, finalni), brat ?? undefined, slova),
         procento === null ? null : { procento, zaokrouhleni: na990 ? "990" : "zadne" },
       );
     } finally {
@@ -285,7 +290,7 @@ export function NovyDodavatel({
           />
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="url-feedu">Odkaz na feed</Label>
+          <Label htmlFor="url-feedu">Odkaz na zboží od dodavatele</Label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               id="url-feedu"
@@ -321,7 +326,7 @@ export function NovyDodavatel({
 
       {krok === 2 && znamy && (
         <p className="rounded-md border-2 border-primary bg-accent p-4 text-accent-foreground">
-          Tenhle feed známe — <b>není potřeba nic nastavovat.</b> Jen zaškrtněte, co chcete brát.
+          Tohohle dodavatele známe — <b>není potřeba nic nastavovat.</b> Jen zaškrtněte, co chcete brát.
         </p>
       )}
 
@@ -340,7 +345,9 @@ export function NovyDodavatel({
               Cena:{" "}
               <b>
                 {procento === null
-                  ? "jak ji má dodavatel, upravíte později"
+                  ? puvodni
+                    ? "podle toho, co už máte nastavené v Cenách"
+                    : "jak ji má dodavatel, upravíte později"
                   : procento === 0
                     ? "za cenu dodavatele"
                     : procento < 0
@@ -408,6 +415,22 @@ export function NovyDodavatel({
               </div>
             );
           })}
+          <details className="rounded-lg border-2 p-4" open={!!(jen || bez)}>
+            <summary className="cursor-pointer text-lg font-bold">Vybrat ještě podle slov (nemusíte)</summary>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <Label htmlFor="slova-jen" className="text-base">Brát jen zboží, kde je napsáno</Label>
+                <Input id="slova-jen" value={jen} placeholder="např. Bosch, Shimano" onChange={(e) => setJen(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="slova-bez" className="text-base">Nebrat zboží, kde je napsáno</Label>
+                <Input id="slova-bez" value={bez} placeholder="např. dětské" onChange={(e) => setBez(e.target.value)} />
+              </div>
+              <p className="text-base text-muted-foreground sm:col-span-2">
+                Hledáme v názvu, značce, kategorii i v technických parametrech. Víc slov oddělte čárkou.
+              </p>
+            </div>
+          </details>
           {nahled && (
             <p className="text-lg">
               Budete brát <b>{nahled.produkty.length}</b> z {vse.produkty.length} produktů.
@@ -454,7 +477,7 @@ export function NovyDodavatel({
               }}
               className={`min-h-14 rounded-lg border-2 px-5 text-lg font-bold ${procento === null ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-primary"}`}
             >
-              Nastavím později
+              {puvodni ? "Nechat, jak to mám v Cenách" : "Nastavím později"}
             </button>
           </div>
           <label
@@ -499,7 +522,11 @@ export function NovyDodavatel({
             </p>
           )}
           {procento === null && (
-            <p className="text-muted-foreground">Zboží se stáhne s cenou dodavatele a upravíte ji potom v Cenách.</p>
+            <p className="text-muted-foreground">
+              {puvodni
+                ? "Ceny se budou řídit tím, co už máte nastavené v Cenách."
+                : "Zboží se stáhne s cenou dodavatele a upravíte ji potom v Cenách."}
+            </p>
           )}
         </div>
       )}
@@ -508,7 +535,7 @@ export function NovyDodavatel({
       {krok === 4 && zdroj && profil && !znamy && (
         <>
           <p className="rounded-md bg-surface p-3 text-sm">
-            Ve feedu je <span className="font-bold">{zdroj.polozky.length}</span> položek
+            V nabídce je <span className="font-bold">{zdroj.polozky.length}</span> položek
             {vse && (
               <>
                 , to dělá <span className="font-bold">{vse.produkty.length}</span> produktů
@@ -559,7 +586,7 @@ export function NovyDodavatel({
             })}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-1.5">
-                <Label htmlFor="dph">Ceny ve feedu jsou</Label>
+                <Label htmlFor="dph">Ceny od dodavatele jsou</Label>
                 <select
                   id="dph"
                   className={VYBER}
@@ -572,7 +599,7 @@ export function NovyDodavatel({
               </div>
               {profil.pole.skladem && (
                 <div className="grid gap-1.5">
-                  <Label htmlFor="sklad">Sklad ve feedu je</Label>
+                  <Label htmlFor="sklad">Sklad od dodavatele je</Label>
                   <select
                     id="sklad"
                     className={VYBER}
@@ -625,7 +652,7 @@ export function NovyDodavatel({
               </button>
               {pokrocile && (
                 <div className="mt-3 grid gap-1.5 sm:max-w-sm">
-                  <Label htmlFor="prvek">Jedna položka feedu je prvek</Label>
+                  <Label htmlFor="prvek">Jeden produkt je v souboru označený jako</Label>
                   <select id="prvek" className={VYBER} value={zdroj.prvek} onChange={(e) => zmenPrvek(e.target.value)}>
                     {zdroj.kandidati.map((k) => (
                       <option key={k} value={k}>
@@ -651,7 +678,7 @@ export function NovyDodavatel({
           <Button
             size="lg"
             className="min-h-14 px-8 text-lg"
-            disabled={krok === 2 && (brat ?? []).length === 0}
+            disabled={krok === 2 && !nahled?.produkty.length}
             onClick={() => setKrok(krok + 1)}
           >
             Další

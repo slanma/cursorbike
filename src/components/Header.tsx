@@ -11,7 +11,7 @@ const vsechnyOdkazy = [
   { to: "/doplnky", label: "Doplňky" },
   { to: "/bazar", label: "Bazar" },
   { to: "/servis", label: "Servis" },
-  { to: "/o-mne", label: "O mně" },
+  { to: "/o-mne", label: "O nás" },
   { to: "/kontakt", label: "Kontakt" },
 ] as const;
 

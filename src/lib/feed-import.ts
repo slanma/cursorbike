@@ -1,6 +1,15 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { FeedProdukt, FeedVysledek } from "@/lib/feed";
-import { cenaPodlePravidla, nactiPravidla, pravidloPro } from "@/lib/ceny";
+import {
+  cenaPodlePravidla,
+  maVlastniCenu,
+  nactiPravidla,
+  pravidloPro,
+  ulozPosledniZmenu,
+  type CenovePravidlo,
+  type ZmenaCeny,
+} from "@/lib/ceny";
+import { nactiVse } from "@/lib/nacti-vse";
 
 export type Mapovani = Record<string, string>;
 
@@ -111,6 +120,8 @@ export type PlanRadek = {
   produkt: FeedProdukt;
   akce: "novy" | "aktualizace" | "preskoceno";
   duvod?: string;
+  /** Stejný produkt už na webu je od jiného dodavatele. */
+  duplicita?: boolean;
   /** id existujícího produktu, když jde o aktualizaci */
   id?: string;
   cena: number;
@@ -124,7 +135,8 @@ export type Plan = {
   novych: number;
   aktualizaci: number;
   preskocenych: number;
-  zmenyCen: number;
+  /** Kolik z přeskočených už na webu je od jiného dodavatele. */
+  duplicit: number;
 };
 
 const naSlug = (text: string) =>
@@ -156,15 +168,56 @@ export type ExistujiciProdukt = {
   cena: number;
   dodavatel: string | null;
   dodavatel_kod: string | null;
+  ean?: string | null;
+  varianty?: unknown;
+  puvodni_cena?: number | null;
+  cena_rucne?: boolean;
 };
+
+/** Čárové kódy produktu — hlavní i u jednotlivých velikostí. */
+function eanyProduktu(p: { ean?: string | null; varianty?: unknown }): string[] {
+  const varianty = Array.isArray(p.varianty) ? (p.varianty as { ean?: string | null }[]) : [];
+  return [p.ean, ...varianty.map((v) => v?.ean)].filter((e): e is string => !!e && /^\d{8,14}$/.test(e));
+}
+
+/**
+ * Najde stejný produkt od jiného dodavatele. Rozhoduje čárový kód. Když ho
+ * jedna strana neuvádí, musí se shodovat celý název i s barvou.
+ */
+export function hledacDuplicit(existujici: ExistujiciProdukt[]) {
+  const podleEanu = new Map<string, ExistujiciProdukt>();
+  const podleNazvu = new Map<string, ExistujiciProdukt>();
+  const pridej = (e: ExistujiciProdukt) => {
+    for (const ean of eanyProduktu(e)) if (!podleEanu.has(ean)) podleEanu.set(ean, e);
+    const nazev = ocistiProShodu(e.nazev);
+    if (nazev && !podleNazvu.has(nazev)) podleNazvu.set(nazev, e);
+  };
+  for (const e of existujici) if (e.dodavatel && e.dodavatel !== "cursorbike") pridej(e);
+  return {
+    pridej,
+    najdi(p: FeedProdukt): ExistujiciProdukt | undefined {
+      const eany = eanyProduktu(p);
+      for (const ean of eany) {
+        const e = podleEanu.get(ean);
+        if (e && e.dodavatel !== p.dodavatel) return e;
+      }
+      const e = podleNazvu.get(ocistiProShodu(nazevProWeb(p)));
+      if (!e || e.dodavatel === p.dodavatel) return undefined;
+      // Oba mají čárový kód a liší se → jsou to dva různé produkty.
+      return eany.length && eanyProduktu(e).length ? undefined : e;
+    },
+  };
+}
 
 /** Načte jen to, co je k porovnání potřeba — ne celé produkty. */
 export async function nactiProPorovnani(): Promise<ExistujiciProdukt[]> {
-  const { data, error } = await supabase
-    .from("produkty")
-    .select("id, slug, nazev, cena, dodavatel, dodavatel_kod");
-  if (error) throw error;
-  return (data ?? []) as ExistujiciProdukt[];
+  return nactiVse<ExistujiciProdukt>((od, po) =>
+    supabase
+      .from("produkty")
+      .select("id, slug, nazev, cena, puvodni_cena, cena_rucne, dodavatel, dodavatel_kod, ean, varianty")
+      .order("id")
+      .range(od, po),
+  );
 }
 
 /**
@@ -175,6 +228,7 @@ export function sestavPlan(
   feed: FeedVysledek,
   existujici: ExistujiciProdukt[],
   mapovani: Mapovani,
+  duplicity = hledacDuplicit(existujici),
 ): Plan {
   const podleKodu = new Map(
     existujici
@@ -199,6 +253,17 @@ export function sestavPlan(
         ...(kategorieId ? { kategorieId } : {}),
       };
     }
+    const jinde = duplicity.najdi(p);
+    if (jinde) {
+      return {
+        produkt: p,
+        akce: "preskoceno",
+        duplicita: true,
+        duvod: `Už ho máte od jiného dodavatele: ${jinde.nazev}`,
+        cena,
+        skladem,
+      };
+    }
     if (!kategorieId) {
       return {
         produkt: p,
@@ -213,6 +278,16 @@ export function sestavPlan(
     if (cena <= 0) {
       return { produkt: p, akce: "preskoceno", duvod: "Dodavatel neposlal cenu", cena, skladem, kategorieId };
     }
+    // Ať se stejný produkt nezaloží dvakrát ani v rámci jednoho přehledu.
+    duplicity.pridej({
+      id: "",
+      slug: "",
+      nazev: nazevProWeb(p),
+      cena,
+      dodavatel: p.dodavatel,
+      dodavatel_kod: p.kod,
+      varianty: p.varianty,
+    });
     return { produkt: p, akce: "novy", cena, skladem, kategorieId };
   });
 
@@ -221,10 +296,30 @@ export function sestavPlan(
     novych: radky.filter((r) => r.akce === "novy").length,
     aktualizaci: radky.filter((r) => r.akce === "aktualizace").length,
     preskocenych: radky.filter((r) => r.akce === "preskoceno").length,
-    zmenyCen: radky.filter(
-      (r) => r.akce === "aktualizace" && r.cena > 0 && r.cena !== r.cenaNaWebu,
-    ).length,
+    duplicit: radky.filter((r) => r.duplicita).length,
   };
+}
+
+/**
+ * U kterého stávajícího zboží se podle pravidla změní cena. Ručně napsané
+ * a akční ceny vynechá — ty dodavatel nikdy nepřepíše.
+ */
+export function zmenyCenPlanu(
+  plan: Plan,
+  existujici: ExistujiciProdukt[],
+  pravidla: CenovePravidlo[],
+): ZmenaCeny[] {
+  const podleId = new Map(existujici.map((e) => [e.id, e]));
+  const zmeny: ZmenaCeny[] = [];
+  for (const r of plan.radky) {
+    const e = r.akce === "aktualizace" && r.id ? podleId.get(r.id) : undefined;
+    // Zboží, které se právě propojuje se starým webem, má cenu od obchodníka.
+    if (!e || e.dodavatel !== r.produkt.dodavatel) continue;
+    if (maVlastniCenu({ cena_rucne: !!e.cena_rucne, puvodni_cena: e.puvodni_cena ?? null })) continue;
+    const nova = cenaPodlePravidla(r.cena, pravidloPro(pravidla, r.produkt.dodavatel));
+    if (nova > 0 && nova !== e.cena) zmeny.push({ id: e.id, nazev: e.nazev, puvodni: e.cena, nova });
+  }
+  return zmeny;
 }
 
 /**
@@ -238,7 +333,9 @@ export async function provedImport(
   plan: Plan,
   existujici: ExistujiciProdukt[],
   hlaska: (text: string) => void,
-): Promise<{ novych: number; aktualizovano: number }> {
+  /** Když je vyplněné, změní se i ceny podle pravidla — a jde to vrátit zpět. */
+  prepsatCeny?: { popis: string },
+): Promise<{ novych: number; aktualizovano: number; zmenyCen: ZmenaCeny[] }> {
   const pouziteSlugy = new Set(existujici.map((p) => p.slug));
   const unikatniSlug = (zaklad: string) => {
     let s = naSlug(zaklad) || "produkt";
@@ -249,7 +346,12 @@ export async function provedImport(
   };
 
   // Nová kola dostanou cenu podle pravidla dodavatele (o kolik % a zaokrouhlení).
-  const pravidla = await nactiPravidla().catch(() => []);
+  const pravidla = await nactiPravidla();
+  const zmenyCen = prepsatCeny ? zmenyCenPlanu(plan, existujici, pravidla) : [];
+  const noveCeny = new Map(zmenyCen.map((z) => [z.id, z.nova]));
+  if (prepsatCeny && zmenyCen.length) {
+    await ulozPosledniZmenu({ kdy: new Date().toISOString(), popis: prepsatCeny.popis, zmeny: zmenyCen });
+  }
   const nove = plan.radky.filter((r) => r.akce === "novy");
   const upravy = plan.radky.filter((r) => r.akce === "aktualizace");
 
@@ -312,15 +414,19 @@ export async function provedImport(
     }
     const p = r.produkt;
     const velikosti = [...new Set(p.varianty.map((v) => v.velikost).filter((v): v is string => !!v))];
-    // Cenu, název, popis ani fotky NEPŘEPISUJEME — ty si obchodník doladil sám.
+    const ean = p.varianty.find((v) => v.ean)?.ean;
+    const novaCena = noveCeny.get(r.id!);
+    // Název, popis, fotky ani ručně napsanou cenu NEPŘEPISUJEME — ty si
+    // obchodník doladil sám. Co dodavatel neposlal, tím nic nemažeme.
     const { error } = await supabase
       .from("produkty")
       .update({
-        cena_feed: r.cena,
+        ...(r.cena > 0 ? { cena_feed: r.cena } : {}),
+        ...(novaCena ? { cena: novaCena } : {}),
+        ...(ean ? { ean } : {}),
         skladem: r.skladem,
         velikosti,
         varianty: p.varianty,
-        ean: p.varianty.find((v) => v.ean)?.ean ?? null,
         importovano_at: new Date().toISOString(),
         ...doplnit,
       })
@@ -330,7 +436,7 @@ export async function provedImport(
     if (aktualizovano % 25 === 0) hlaska(`Aktualizuji… ${aktualizovano} z ${upravy.length}`);
   }
 
-  return { novych, aktualizovano };
+  return { novych, aktualizovano, zmenyCen };
 }
 
 /** Převezme cenu od dodavatele jako cenu na webu. */

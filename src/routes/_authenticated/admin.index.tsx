@@ -3,8 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Bike, Camera, CheckCircle2, ClipboardList, Download, Eye, Mail, RefreshCw, Settings, Tag, Wrench } from "lucide-react";
 import type { ComponentType } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { nactiProfily } from "@/lib/eshop";
-import { jeCasNaPrehled, nactiPosledniPrehled } from "@/lib/mesicni-prehled";
+import { nactiPosledniPrehled } from "@/lib/mesicni-prehled";
+import { useNoveVeci, useStavZbozi } from "@/lib/stav-zbozi";
+import { RozdilZbozi } from "@/components/admin/RozdilZbozi";
 import { sklonuj } from "@/lib/cestina";
 
 export const Route = createFileRoute("/_authenticated/admin/")({
@@ -19,120 +20,87 @@ type Ukol = {
   popis: string;
   tlacitko: string;
   to: string;
-  hlavni?: boolean;
   upozorneni?: boolean;
 };
+
+/** Počet řádků. Chybu nespolkne, jinak by „nic tu není" mohla být nepravda. */
+async function pocet(dotaz: PromiseLike<{ count: number | null; error: { message: string } | null }>): Promise<number> {
+  const { count, error } = await dotaz;
+  if (error) throw new Error(error.message || "Nepodařilo se načíst data");
+  return count ?? 0;
+}
 
 /**
  * Úvodní obrazovka „Dnes".
  *
- * Neukazuje tabulky, ale lidsky napsaný seznam toho, co je dnes potřeba
- * udělat — každá věc s jedním velkým tlačítkem. Když není co dělat, řekne
- * to taky. Je postavená pro obchodníka, který s počítačem moc nepracuje.
+ * Nahoře čtyři věci, které nesmí zapadnout, i s počty. Pod nimi práce, která
+ * počká. Je postavená pro obchodníka, který s počítačem moc nepracuje.
  */
 function Dnes() {
-  const { data, isLoading } = useQuery({
+  const nove = useNoveVeci();
+  const stav = useStavZbozi();
+  const { data, isLoading, error } = useQuery({
     queryKey: ["admin-dnes"],
     queryFn: async () => {
-      const zacatekMesice = new Date();
-      zacatekMesice.setDate(1);
-      zacatekMesice.setHours(0, 0, 0, 0);
-      const [naWebu, cekaNaKontrolu, bezFotky, objednavky, poptavky, zpravy, mesic, profily, posledni] =
-        await Promise.all([
-          supabase.from("produkty").select("id", { count: "exact", head: true }).eq("aktivni", true),
-          supabase
-            .from("produkty")
-            .select("id", { count: "exact", head: true })
-            .eq("aktivni", false)
-            .not("dodavatel", "is", null),
-          supabase.from("produkty").select("id", { count: "exact", head: true }).is("obrazek_url", null),
-          supabase.from("objednavky").select("id", { count: "exact", head: true }).eq("stav", "nova"),
-          supabase.from("servis_poptavky").select("id", { count: "exact", head: true }).eq("stav", "nova"),
-          supabase.from("zpravy").select("id", { count: "exact", head: true }).eq("stav", "nova"),
-          supabase
-            .from("objednavky")
-            .select("id", { count: "exact", head: true })
-            .gte("created_at", zacatekMesice.toISOString())
-            .neq("stav", "zrusena"),
-          nactiProfily().catch(() => []),
-          nactiPosledniPrehled().catch(() => null),
-        ]);
-      const staryWeb = await supabase.from("nastaveni").select("hodnota").eq("klic", "stary-web-prevzat").maybeSingle();
-      return {
-        naWebu: naWebu.count ?? 0,
-        cekaNaKontrolu: cekaNaKontrolu.count ?? 0,
-        bezFotky: bezFotky.count ?? 0,
-        noveObjednavky: objednavky.count ?? 0,
-        novePoptavky: poptavky.count ?? 0,
-        noveZpravy: zpravy.count ?? 0,
-        objednavekMesic: mesic.count ?? 0,
-        dodavateluSOdkazem: profily.filter((p) => p.url).length,
-        posledniPrehled: posledni,
-        staryWebPrevzat: !!staryWeb.data,
-      };
+      const produkty = () => supabase.from("produkty").select("id", { count: "exact", head: true });
+      const [cekaNaKontrolu, bezFotky, posledni, staryWeb] = await Promise.all([
+        pocet(produkty().eq("aktivni", false).not("dodavatel", "is", null).neq("dodavatel", "cursorbike")),
+        pocet(produkty().is("obrazek_url", null)),
+        nactiPosledniPrehled(),
+        supabase.from("nastaveni").select("hodnota").eq("klic", "stary-web-prevzat").maybeSingle(),
+      ]);
+      return { cekaNaKontrolu, bezFotky, posledniPrehled: posledni, staryWebPrevzat: !!staryWeb.data };
     },
   });
 
+  const n = nove.data;
+  const karty: { to: string; ikona: ComponentType<{ className?: string }>; nazev: string; pocet: number; ano: string; ne: string }[] = [
+    {
+      to: "/admin/objednavky",
+      ikona: ClipboardList,
+      nazev: "Nové objednávky",
+      pocet: n?.objednavky ?? 0,
+      ano: "Zákazníci čekají na potvrzení",
+      ne: "Žádná nečeká",
+    },
+    {
+      to: "/admin/servis",
+      ikona: Wrench,
+      nazev: "Nové servisní zakázky",
+      pocet: n?.servis ?? 0,
+      ano: "Zavolejte a domluvte termín",
+      ne: "Žádná nečeká",
+    },
+    {
+      to: "/admin/zpravy",
+      ikona: Mail,
+      nazev: "Nové zprávy z webu",
+      pocet: n?.zpravy ?? 0,
+      ano: "Někdo se vás na něco ptá",
+      ne: "Žádná nečeká",
+    },
+    {
+      to: "/admin/prehled",
+      ikona: RefreshCw,
+      nazev: "Přehled od dodavatelů",
+      pocet: n?.prehled ? 1 : 0,
+      ano: "Je čas ho projít, stačí jednou za měsíc",
+      ne: data?.posledniPrehled
+        ? `Naposledy ${new Date(data.posledniPrehled).toLocaleDateString("cs-CZ")}`
+        : "Teď není co procházet",
+    },
+  ];
+  const ceka = (n?.objednavky ?? 0) + (n?.servis ?? 0) + (n?.zpravy ?? 0);
+  const chyba = nove.error ?? error;
+
   const ukoly: Ukol[] = [];
   if (data) {
-    if (!data.staryWebPrevzat) {
-      ukoly.push({
-        klic: "stary-web",
-        ikona: Download,
-        titulek: "Převzít starý web",
-        popis: "Než přepneme doménu, vezmeme ze starého webu ceny, akce, popisy a fotky. Web to udělá sám.",
-        tlacitko: "Převzít",
-        to: "/admin/stary-web",
-        hlavni: true,
-      });
-    }
-    if (data.noveObjednavky > 0) {
-      ukoly.push({
-        klic: "objednavky",
-        ikona: ClipboardList,
-        titulek: `Přišl${data.noveObjednavky === 1 ? "a" : data.noveObjednavky < 5 ? "y" : "o"} ${sklonuj(data.noveObjednavky, "nová objednávka", "nové objednávky", "nových objednávek")}`,
-        popis: "Zákazníci čekají na potvrzení. Zkontrolujte je a pošlete výzvu k platbě.",
-        tlacitko: "Vyřídit objednávky",
-        to: "/admin/objednavky",
-        hlavni: true,
-      });
-    }
-    if (data.novePoptavky > 0) {
-      ukoly.push({
-        klic: "servis",
-        ikona: Wrench,
-        titulek: `${sklonuj(data.novePoptavky, "nová poptávka", "nové poptávky", "nových poptávek")} servisu`,
-        popis: "Někdo chce opravit kolo. Zavolejte mu a domluvte termín.",
-        tlacitko: "Podívat se",
-        to: "/admin/servis",
-      });
-    }
-    if (data.noveZpravy > 0) {
-      ukoly.push({
-        klic: "zpravy",
-        ikona: Mail,
-        titulek: `${sklonuj(data.noveZpravy, "nová zpráva", "nové zprávy", "nových zpráv")} z webu`,
-        popis: "Zákazník poslal dotaz přes kontaktní formulář.",
-        tlacitko: "Přečíst",
-        to: "/admin/zpravy",
-      });
-    }
-    if (data.dodavateluSOdkazem > 0 && jeCasNaPrehled(data.posledniPrehled)) {
-      ukoly.push({
-        klic: "prehled",
-        ikona: RefreshCw,
-        titulek: "Je čas na měsíční přehled od dodavatelů",
-        popis: "Podíváme se, co mají dodavatelé nového a jestli změnili ceny. Odpovíte na tři otázky.",
-        tlacitko: "Projít přehled",
-        to: "/admin/prehled",
-      });
-    }
     if (data.cekaNaKontrolu > 0) {
       ukoly.push({
         klic: "kontrola",
         ikona: Eye,
         titulek: `${sklonuj(data.cekaNaKontrolu, "produkt čeká", "produkty čekají", "produktů čeká")} na kontrolu`,
-        popis: "Přišly od dodavatele a zatím jsou skryté. Projděte je a zveřejněte.",
+        popis: "Přišly od dodavatele a zákazníci je zatím nevidí. Projděte je a zveřejněte.",
         tlacitko: "Zkontrolovat",
         to: "/admin/produkty",
       });
@@ -148,57 +116,93 @@ function Dnes() {
         upozorneni: true,
       });
     }
+    if (!data.staryWebPrevzat) {
+      ukoly.push({
+        klic: "stary-web",
+        ikona: Download,
+        titulek: "Převzít zboží ze starého webu",
+        popis: "Jednou, než se přepne doména. Nejdřív uvidíte, co se převezme, a nic se nezmění bez vás.",
+        tlacitko: "Podívat se",
+        to: "/admin/stary-web",
+      });
+    }
   }
 
   const akce: { to: string; ikona: ComponentType<{ className?: string }>; nazev: string; popis: string }[] = [
-    { to: "/admin/feedy", ikona: Bike, nazev: "Přidat zboží", popis: "Od dodavatele nebo ručně" },
-    { to: "/admin/ceny", ikona: Tag, nazev: "Změnit ceny", popis: "Akce, slevy, celé značky" },
-    { to: "/admin/objednavky", ikona: ClipboardList, nazev: "Objednávky a servis", popis: "Kdo co chce a co je hotové" },
-    { to: "/admin/nastaveni", ikona: Settings, nazev: "Nastavení", popis: "Údaje o obchodě, účet, lidé" },
+    { to: "/admin/feedy", ikona: Bike, nazev: "Přidat zboží", popis: "Od dodavatele" },
+    { to: "/admin/ceny", ikona: Tag, nazev: "Změnit ceny", popis: "Jeden produkt nebo celý dodavatel" },
+    { to: "/admin/nastaveni", ikona: Settings, nazev: "Nastavení", popis: "Účet, e-maily, údaje o obchodě" },
   ];
 
   return (
     <div className="grid gap-10 text-lg">
-      <section>
-        <h2 className="section-title text-4xl md:text-5xl">Dobrý den</h2>
-        <p className="mt-2 text-xl text-muted-foreground">
-          {isLoading
-            ? "Díváme se, co je nového…"
-            : ukoly.length === 0
-              ? "Dnes nemáte na webu nic na práci."
-              : `Dnes máte na webu ${sklonuj(ukoly.length, "jednu věc", "věci", "věcí")} na práci.`}
-        </p>
+      <section className="grid gap-5">
+        <div>
+          <h1 className="section-title text-4xl">Dobrý den</h1>
+          <p className="mt-1 text-xl text-muted-foreground">
+            {chyba
+              ? "Teď se nám nedaří zjistit, co je nového."
+              : !n
+                ? "Díváme se, co je nového…"
+                : ceka
+                  ? `Čeká na vás ${sklonuj(ceka, "nová věc", "nové věci", "nových věcí")}.`
+                  : "Nikdo na vás teď nečeká."}
+          </p>
+        </div>
+        {chyba && (
+          <p role="alert" className="rounded-lg bg-destructive/10 p-4 font-semibold text-destructive">
+            Databáze neodpovídá, proto čísla níž nemusí sedět. Zkuste stránku za chvíli obnovit. Když to nepomůže, zavolejte
+            správci webu. ({chyba.message})
+          </p>
+        )}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {karty.map((k) => (
+            <Link
+              key={k.to}
+              to={k.to}
+              className={`flex min-h-32 flex-col sm:min-h-48 justify-between gap-4 rounded-xl border-2 p-5 transition-colors ${
+                k.pocet && !chyba
+                  ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+                  : "bg-card hover:border-primary"
+              }`}
+            >
+              <span className="flex items-start justify-between gap-2">
+                <k.ikona className="h-9 w-9 shrink-0" />
+                <span className="text-5xl font-bold leading-none tabular-nums">
+                  {chyba || !n ? "–" : k.to === "/admin/prehled" ? (k.pocet ? "!" : "✓") : k.pocet}
+                </span>
+              </span>
+              <span>
+                <span className="block text-xl font-bold leading-tight">{k.nazev}</span>
+                <span className="mt-1 block text-base">{chyba || !n ? "Nevíme" : k.pocet ? k.ano : k.ne}</span>
+              </span>
+            </Link>
+          ))}
+        </div>
       </section>
 
       <section aria-labelledby="dnes-nadpis" className="grid gap-3">
-        <h3 id="dnes-nadpis" className="section-title text-3xl">Co udělat dnes</h3>
-        {!isLoading && ukoly.length === 0 && (
+        <h2 id="dnes-nadpis" className="section-title text-3xl">Až budete mít chvíli</h2>
+        {!isLoading && !error && ukoly.length === 0 && (
           <div className="flex items-center gap-4 rounded-xl border-2 border-primary bg-card p-6">
             <CheckCircle2 className="h-10 w-10 shrink-0 text-primary" />
             <p className="text-xl font-semibold">Všechno je hotové. Můžete si dát kafe.</p>
           </div>
         )}
         {ukoly.map((u) => (
-          <div
-            key={u.klic}
-            className={`flex flex-wrap items-center gap-5 rounded-xl bg-card p-5 md:p-6 ${u.hlavni ? "border-2 border-primary" : "border"}`}
-          >
+          <div key={u.klic} className="flex flex-wrap items-center gap-5 rounded-xl border bg-card p-5">
             <div
               className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full ${u.upozorneni ? "bg-amber-100 text-amber-900" : "bg-accent text-accent-foreground"}`}
             >
               <u.ikona className="h-7 w-7" />
             </div>
             <div className="min-w-0 flex-[1_1_320px]">
-              <p className="text-2xl font-bold">{u.titulek}</p>
+              <p className="text-xl font-bold">{u.titulek}</p>
               <p className="mt-0.5 text-muted-foreground">{u.popis}</p>
             </div>
             <Link
               to={u.to}
-              className={`inline-flex min-h-14 items-center justify-center rounded-lg px-7 text-xl font-bold ${
-                u.hlavni || !u.upozorneni
-                  ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                  : "border-2 border-primary text-primary hover:bg-primary/5"
-              }`}
+              className="inline-flex min-h-14 items-center justify-center rounded-lg border-2 border-primary px-7 text-lg font-bold text-primary hover:bg-primary/5"
             >
               {u.tlacitko}
             </Link>
@@ -207,46 +211,32 @@ function Dnes() {
       </section>
 
       <section aria-labelledby="akce-nadpis" className="grid gap-3">
-        <h3 id="akce-nadpis" className="section-title text-3xl">Co chcete udělat?</h3>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <h2 id="akce-nadpis" className="section-title text-3xl">Co chcete udělat?</h2>
+        <div className="grid gap-4 sm:grid-cols-3">
           {akce.map((a) => (
             <Link
               key={a.to}
               to={a.to}
-              className="flex min-h-44 flex-col gap-3 rounded-xl border bg-card p-6 transition-colors hover:border-primary"
+              className="flex items-center gap-4 rounded-xl border bg-card p-5 transition-colors hover:border-primary"
             >
-              <a.ikona className="h-11 w-11 text-primary" />
-              <span className="text-2xl font-bold leading-tight">{a.nazev}</span>
-              <span className="text-muted-foreground">{a.popis}</span>
+              <a.ikona className="h-10 w-10 shrink-0 text-primary" />
+              <span>
+                <span className="block text-xl font-bold leading-tight">{a.nazev}</span>
+                <span className="text-base text-muted-foreground">{a.popis}</span>
+              </span>
             </Link>
           ))}
         </div>
       </section>
 
-      {data && (
+      {stav.data && (
         <section aria-labelledby="stav-nadpis" className="grid gap-3">
-          <h3 id="stav-nadpis" className="section-title text-3xl">Jak na tom jsme</h3>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Cislo popis="Produktů na webu" hodnota={String(data.naWebu)} />
-            <Cislo popis="Objednávek tento měsíc" hodnota={String(data.objednavekMesic)} />
-            <Cislo
-              popis="Poslední přehled od dodavatelů"
-              hodnota={data.posledniPrehled ? new Date(data.posledniPrehled).toLocaleDateString("cs-CZ") : "zatím nebyl"}
-            />
-          </div>
+          <h2 id="stav-nadpis" className="section-title text-3xl">Vaše zboží</h2>
+          <RozdilZbozi />
         </section>
       )}
 
       <Pomoc />
-    </div>
-  );
-}
-
-function Cislo({ popis, hodnota }: { popis: string; hodnota: string }) {
-  return (
-    <div className="rounded-xl border bg-card p-5">
-      <p className="text-muted-foreground">{popis}</p>
-      <p className="section-title mt-1 text-4xl">{hodnota}</p>
     </div>
   );
 }
@@ -277,7 +267,7 @@ const NAVODY: { otazka: string; kroky: string[] }[] = [
   {
     otazka: "Jak vyřídím objednávku?",
     kroky: [
-      "Na této stránce klikněte na Vyřídit objednávky (nebo nahoře na Objednávky).",
+      "Na této stránce klikněte na Nové objednávky (nebo nahoře na Objednávky).",
       "Zkontrolujte, co si zákazník objednal a jestli to máte.",
       "Když platí převodem, klikněte na Ukázat QR kód k zaplacení a pošlete mu ho.",
       "Stav objednávky přepněte na Vyřizuje se. Až si zboží vyzvedne, přepněte na Dokončená.",
@@ -286,20 +276,20 @@ const NAVODY: { otazka: string; kroky: string[] }[] = [
   {
     otazka: "Jak přidám nového dodavatele?",
     kroky: [
-      "Nahoře klikněte na Zboží a pak na Stáhnout zboží od dodavatele.",
+      "Nahoře klikněte na Zboží a pak na Stáhnout od dodavatele.",
       "Klikněte na Přidat dodavatele.",
-      "Napište jeho jméno a vložte odkaz na feed, který vám poslal. Klikněte na Načíst.",
-      "Web sám navrhne, co je název, cena a fotky. Podívejte se na ukázku dole.",
-      "Klikněte na Uložit dodavatele a pokračovat. Příště už stačí měsíční přehled.",
+      "Napište jeho jméno a vložte odkaz na zboží, který vám poslal. Klikněte na Načíst.",
+      "Zaškrtněte, co chcete prodávat, a zvolte cenu.",
+      "Klikněte na Stáhnout. Příště už stačí měsíční přehled.",
     ],
   },
   {
     otazka: "Jak změním ceny u všeho zboží od jednoho dodavatele?",
     kroky: [
       "Nahoře klikněte na Ceny.",
-      "Vyberte dodavatele.",
-      "Klikněte, o kolik má být cena nižší nebo vyšší, a jak ji zaokrouhlit. Hned uvidíte příklad.",
-      "Klikněte na Uložit pravidlo. Když se spletete, klikněte na Vrátit zpět.",
+      "Sjeďte níž na Všechno zboží od dodavatele a vyberte ho.",
+      "Zvolte slevu v procentech nebo pevnou částku a napište, kolik. Hned uvidíte, jak to vyjde.",
+      "Klikněte na Uložit. Když se spletete, klikněte nahoře na Vrátit zpět.",
     ],
   },
 ];

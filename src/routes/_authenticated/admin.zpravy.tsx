@@ -22,6 +22,7 @@ function SpravaZprav() {
     onSuccess: () => {
       toast.success("Stav zprávy změněn");
       qc.invalidateQueries({ queryKey: ["admin-zpravy"] });
+      qc.invalidateQueries({ queryKey: ["nove-veci"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });

@@ -93,6 +93,8 @@ function MesicniPrehledStranka() {
       qc.invalidateQueries({ queryKey: ["admin-dnes"] });
       qc.invalidateQueries({ queryKey: ["posledni-prehled"] });
       qc.invalidateQueries({ queryKey: ["admin-produkty"] });
+      qc.invalidateQueries({ queryKey: ["nove-veci"] });
+      qc.invalidateQueries({ queryKey: ["ceny-vratit"] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Nepodařilo se uložit");
     } finally {
@@ -113,7 +115,7 @@ function MesicniPrehledStranka() {
         </div>
         {sOdkazem.length === 0 ? (
           <div className="rounded-xl border bg-card p-6">
-            <p className="text-xl">Zatím nemáte žádného dodavatele s odkazem na feed.</p>
+            <p className="text-xl">Zatím nemáte žádného dodavatele s odkazem na zboží.</p>
             <Link to="/admin/feedy" className="mt-4 inline-flex min-h-14 items-center rounded-lg bg-primary px-7 text-xl font-bold text-primary-foreground">
               Přidat dodavatele
             </Link>
@@ -131,7 +133,7 @@ function MesicniPrehledStranka() {
                 type="button"
                 disabled={!!prubeh}
                 onClick={() => void zacit()}
-                className="inline-flex min-h-14 items-center gap-3 rounded-lg bg-primary px-8 text-xl font-bold text-primary-foreground disabled:opacity-60"
+                className="inline-flex min-h-14 items-center gap-3 rounded-lg bg-primary px-8 text-xl font-bold text-primary-foreground disabled:bg-disabled disabled:text-disabled-foreground disabled:cursor-not-allowed"
               >
                 <RefreshCw className={`h-6 w-6 ${prubeh ? "animate-spin" : ""}`} />
                 {prubeh ?? "Začít přehled"}
@@ -221,6 +223,12 @@ function MesicniPrehledStranka() {
               </div>
             </div>
           ))}
+          {prehled.duplicit > 0 && (
+            <p className="rounded-lg bg-surface p-4">
+              {sklonuj(prehled.duplicit, "produkt už máte", "produkty už máte", "produktů už máte")} od jiného dodavatele, proto
+              je tu neukazujeme.
+            </p>
+          )}
           {prehled.novaBezKategorie > 0 && (
             <p className="rounded-lg bg-surface p-4">
               Dalších {prehled.novaBezKategorie} kusů je z kategorií, které jste zatím nepřiřadili (třeba díly). Ty tu
@@ -338,7 +346,7 @@ function MesicniPrehledStranka() {
               type="button"
               onClick={() => void ulozit()}
               disabled={!!prubeh}
-              className="min-h-14 rounded-lg bg-primary px-8 text-xl font-bold text-primary-foreground disabled:opacity-60"
+              className="min-h-14 rounded-lg bg-primary px-8 text-xl font-bold text-primary-foreground disabled:bg-disabled disabled:text-disabled-foreground disabled:cursor-not-allowed"
             >
               {prubeh ?? "Uložit a dokončit"}
             </button>

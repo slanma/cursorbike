@@ -27,6 +27,8 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
+  --color-disabled: var(--disabled);
+  --color-disabled-foreground: var(--disabled-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
@@ -87,6 +89,8 @@
 
   --secondary: oklch(0.94 0.008 140);
   --secondary-foreground: oklch(0.28 0.01 150);
+  --disabled: oklch(0.88 0.003 130);
+  --disabled-foreground: oklch(0.45 0.005 150);
   --muted: oklch(0.955 0.004 130);
   --muted-foreground: oklch(0.52 0.012 150);
   --accent: oklch(0.93 0.04 143);
@@ -127,6 +131,8 @@
   --brand-red: oklch(0.62 0.21 27);
   --secondary: oklch(0.32 0.008 160);
   --secondary-foreground: oklch(0.97 0.002 120);
+  --disabled: oklch(0.38 0.005 160);
+  --disabled-foreground: oklch(0.72 0.005 160);
   --muted: oklch(0.32 0.008 160);
   --muted-foreground: oklch(0.72 0.008 160);
   --accent: oklch(0.35 0.05 143);
@@ -171,4 +177,37 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+}
+
+/* =====================================================================
+   Správa obchodu — větší kontrast a čitelnější nadpisy než na webu.
+   Platí jen uvnitř .sprava, vzhled pro zákazníky se tím nemění.
+   ===================================================================== */
+.sprava {
+  --primary: oklch(0.47 0.14 146);
+  --ring: oklch(0.47 0.14 146);
+  --muted-foreground: oklch(0.4 0.012 150);
+  --border: oklch(0.84 0.008 140);
+  --input: oklch(0.72 0.01 140);
+}
+.sprava .section-title {
+  font-family: var(--font-sans, inherit);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.sprava :where(.text-xs, .text-sm) {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.sprava ::placeholder {
+  color: oklch(0.6 0.01 150);
+  font-style: italic;
+  font-weight: 400;
+  opacity: 1;
+}
+@layer components {
+  .tlacitko-hlavni {
+    @apply inline-flex min-h-14 items-center justify-center gap-3 rounded-lg bg-primary px-8 text-xl font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-disabled disabled:text-disabled-foreground;
+  }
 }

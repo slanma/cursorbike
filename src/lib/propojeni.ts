@@ -48,6 +48,13 @@ export function najdiStareKolo(
   existujici: ExistujiciProdukt[],
   pouzita = new Set<string>(),
 ): ExistujiciProdukt | undefined {
+  // Stejný čárový kód je jistota, názvy pak není potřeba porovnávat.
+  const eany = new Set(produkt.varianty.map((v) => v.ean).filter(Boolean));
+  const podleEanu = existujici.find(
+    (e) => !pouzita.has(e.id) && BEZ_DODAVATELE.has(e.dodavatel ?? "") && !!e.ean && eany.has(e.ean),
+  );
+  if (podleEanu) return podleEanu;
+
   let nej: ExistujiciProdukt | undefined;
   let skore = 0;
   for (const e of existujici) {
@@ -85,7 +92,8 @@ export async function propojSeStarymi(
     pouzita.add(stare.id);
     const { error } = await supabase
       .from("produkty")
-      .update({ dodavatel: r.produkt.dodavatel, dodavatel_kod: r.produkt.kod })
+      // Cena ze starého webu je cena obchodníka — pravidlo ji nesmí přepsat.
+      .update({ dodavatel: r.produkt.dodavatel, dodavatel_kod: r.produkt.kod, cena_rucne: true })
       .eq("id", stare.id);
     if (error) throw error;
     pary.push({ id: stare.id, stary: stare.nazev, novy: r.produkt.nazev });

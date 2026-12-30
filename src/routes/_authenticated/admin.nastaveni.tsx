@@ -20,6 +20,11 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useStavZbozi } from "@/lib/stav-zbozi";
+
+/** Schránky zdarma nejdou použít jako odesílatel — pošta by e-maily zahodila. */
+const CIZI_SCHRANKA = /@(seznam|email|post|gmail|centrum|atlas|volny|outlook|hotmail|icloud|yahoo)\./i;
+const jeZkusebni = (odesilatel: string) => /@resend\.dev/i.test(odesilatel) || !odesilatel.includes("@");
 
 export const Route = createFileRoute("/_authenticated/admin/nastaveni")({
   component: Nastaveni,
@@ -32,6 +37,7 @@ function Nastaveni() {
   const [form, setForm] = useState<UdajePlatby | null>(null);
   const email = useQuery({ queryKey: ["email"], queryFn: nactiEmail });
   const [formEmail, setFormEmail] = useState<NastaveniEmailu | null>(null);
+  const naWebu = useStavZbozi().data?.naWebu ?? 0;
   const aktualniEmail = formEmail ?? email.data ?? null;
 
   const pravni = useQuery({ queryKey: ["pravni"], queryFn: nactiPravni });
@@ -49,7 +55,13 @@ function Nastaveni() {
   });
 
   const ulozitEmail = useMutation({
-    mutationFn: (u: NastaveniEmailu) => ulozEmail(u),
+    mutationFn: async (u: NastaveniEmailu) => {
+      if (!/^\S+@\S+\.\S+$/.test(u.prijemce.trim())) throw new Error("Vaše adresa nevypadá jako e-mail.");
+      if (CIZI_SCHRANKA.test(u.odesilatel)) {
+        throw new Error("Ze Seznamu ani Gmailu odesílat nejde. Potřebujete adresu na vlastní doméně, třeba info@cursorbike.cz.");
+      }
+      await ulozEmail(u);
+    },
     onSuccess: () => {
       toast.success("Nastavení e-mailů uloženo");
       qc.invalidateQueries({ queryKey: ["email"] });
@@ -91,21 +103,22 @@ function Nastaveni() {
   }
 
   return (
-    <div className="grid gap-8">
-      <h2 className="section-title text-2xl">Nastavení e-shopu</h2>
+    <div className="mx-auto grid max-w-4xl gap-8">
+      <h2 className="section-title text-4xl">Nastavení e-shopu</h2>
 
       <div className="rounded-lg border bg-card p-6 shadow-card">
         <label className="flex items-start justify-between gap-6">
           <span>
             <span className="font-bold">Zobrazovat ukázková kola</span>
-            <span className="mt-1 block text-sm text-muted-foreground">
-              Na webu je šest ukázkových kol, aby stránky nebyly prázdné. Až budete mít vlastní kola
-              nahraná, tímto přepínačem ukázková schováte. Nezmizí nadobro — dají se kdykoli zapnout zpět.
+            <span className="mt-1 block text-base text-muted-foreground">
+              {naWebu > 0
+                ? "Ukázková kola jsou schovaná, protože už máte na webu vlastní zboží. Nemusíte nic dělat."
+                : "Dokud nemáte na webu žádné vlastní zboží, ukazuje se šest vymyšlených kol. S prvním vaším produktem zmizí sama."}
             </span>
           </span>
           <Switch
-            checked={data.zobrazovat_ukazkove}
-            disabled={ulozit.isPending}
+            checked={data.zobrazovat_ukazkove && naWebu === 0}
+            disabled={ulozit.isPending || naWebu > 0}
             onCheckedChange={(v) => ulozit.mutate({ ...data, zobrazovat_ukazkove: v })}
           />
         </label>
@@ -114,8 +127,8 @@ function Nastaveni() {
       {/* PLATBA */}
       <div className="grid gap-4 rounded-lg border bg-card p-6 shadow-card">
         <div>
-          <h3 className="text-base font-bold">Platba převodem a QR kód</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h3 className="text-2xl font-bold">Platba převodem a QR kód</h3>
+          <p className="mt-1 text-base text-muted-foreground">
             Zákazník po objednávce uvidí QR kód, načte ho v bankovní aplikaci a zaplatí. Stejný kód
             uvidíte i vy u objednávky. Nic to nestojí, žádná platební brána.
           </p>
@@ -124,30 +137,33 @@ function Nastaveni() {
         {aktualni && (
           <>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label htmlFor="ucet">Číslo účtu</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="ucet">Číslo účtu</Label>
                 <Input
+                  className="h-12 md:text-lg"
                   id="ucet"
-                  placeholder="19-2000145399/0800"
+                  placeholder="např. 123456789/0800"
                   value={aktualni.ucet}
                   onChange={(e) => setForm({ ...aktualni, ucet: e.target.value })}
                 />
-                <p className="text-xs text-muted-foreground">
+                <p className="text-base text-muted-foreground">
                   Napište ho tak, jak ho znáte — i s předčíslím a lomítkem.
                 </p>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="prijemce">Název příjemce</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="prijemce">Název příjemce</Label>
                 <Input
+                  className="h-12 md:text-lg"
                   id="prijemce"
-                  placeholder="Cursorbike s.r.o."
+                  placeholder="např. Cursorbike s.r.o."
                   value={aktualni.jmeno_prijemce}
                   onChange={(e) => setForm({ ...aktualni, jmeno_prijemce: e.target.value })}
                 />
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="splatnost">Splatnost (dní)</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="splatnost">Splatnost (dní)</Label>
                 <Input
+                  className="h-12 md:text-lg"
                   id="splatnost"
                   type="number"
                   min={1}
@@ -164,6 +180,9 @@ function Nastaveni() {
               {aktualni.ucet ? (
                 iban ? (
                   <>
+                    <span className="font-semibold">
+                      {form ? "Číslo účtu je v pořádku, ještě ho uložte. " : "Číslo účtu je vyplněné a QR platba funguje. "}
+                    </span>
                     <span className="text-muted-foreground">Pro QR kód se použije </span>
                     <span className="font-semibold">{formatIban(iban)}</span>
                     <span className="text-muted-foreground"> — spočítali jsme to z čísla účtu.</span>
@@ -174,14 +193,15 @@ function Nastaveni() {
                   </span>
                 )
               ) : (
-                <span className="text-muted-foreground">
-                  Dokud číslo účtu nevyplníte, QR kód se zákazníkovi nezobrazí.
+                <span className="font-semibold text-amber-950">
+                  Číslo účtu zatím chybí, proto zákazník neuvidí QR kód k zaplacení. Šedý text v políčku je jen příklad.
                 </span>
               )}
             </div>
 
             <div>
               <Button
+                className="min-h-12 px-6 text-lg"
                 disabled={ulozitPlatbu.isPending || !form}
                 onClick={() => form && ulozitPlatbu.mutate(form)}
               >
@@ -195,8 +215,8 @@ function Nastaveni() {
       {/* E-MAILY */}
       <div className="grid gap-4 rounded-lg border bg-card p-6 shadow-card">
         <div>
-          <h3 className="text-base font-bold">E-maily</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h3 className="text-2xl font-bold">E-maily</h3>
+          <p className="mt-1 text-base text-muted-foreground">
             Kam chodí upozornění na nové objednávky, servisní poptávky a zprávy z webu.
           </p>
         </div>
@@ -204,33 +224,42 @@ function Nastaveni() {
         {aktualniEmail && (
           <>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label htmlFor="prijemce">Vaše adresa</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="email-prijemce">Vaše adresa</Label>
                 <Input
-                  id="prijemce"
+                  className="h-12 md:text-lg"
+                  id="email-prijemce"
                   type="email"
                   value={aktualniEmail.prijemce}
                   onChange={(e) => setFormEmail({ ...aktualniEmail, prijemce: e.target.value })}
                 />
-                <p className="text-xs text-muted-foreground">Sem chodí všechna upozornění z webu.</p>
+                <p className="text-base text-muted-foreground">Sem chodí všechna upozornění z webu.</p>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="odesilatel">Odesílatel</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="odesilatel">Odesílatel</Label>
                 <Input
+                  className="h-12 md:text-lg"
                   id="odesilatel"
                   value={aktualniEmail.odesilatel}
                   onChange={(e) => setFormEmail({ ...aktualniEmail, odesilatel: e.target.value })}
                 />
-                <p className="text-xs text-muted-foreground">
-                  Adresa, ze které e-maily odcházejí. Měňte, jen když víte proč.
+                <p className="text-base text-muted-foreground">
+                  Adresa, kterou zákazník uvidí. Musí být na vlastní doméně, třeba Cursorbike &lt;info@cursorbike.cz&gt;.
                 </p>
               </div>
             </div>
 
+            {jeZkusebni(aktualniEmail.odesilatel) && (
+              <p className="rounded-lg border-2 border-amber-300 bg-amber-50 p-4 text-amber-950">
+                <b>Zákazníkům e-maily nejspíš nechodí.</b> Odesílají se ze zkušební adresy. Vlastní adresu musí nejdřív
+                povolit správce webu u domény, pak ji sem stačí napsat. Objednávky mezitím vidíte tady ve správě.
+              </p>
+            )}
+
             <label className="flex items-start justify-between gap-6">
               <span>
                 <span className="font-bold">Posílat zákazníkovi potvrzení</span>
-                <span className="mt-1 block text-sm text-muted-foreground">
+                <span className="mt-1 block text-base text-muted-foreground">
                   Po objednávce mu přijde e-mail s číslem objednávky a shrnutím.
                 </span>
               </span>
@@ -244,6 +273,7 @@ function Nastaveni() {
 
             <div>
               <Button
+                className="min-h-12 px-6 text-lg"
                 disabled={ulozitEmail.isPending || !formEmail}
                 onClick={() => formEmail && ulozitEmail.mutate(formEmail)}
               >
@@ -257,8 +287,8 @@ function Nastaveni() {
       {/* PRÁVNÍ ÚDAJE */}
       <div className="grid gap-4 rounded-lg border bg-card p-6 shadow-card">
         <div>
-          <h3 className="text-base font-bold">Údaje do obchodních podmínek</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h3 className="text-2xl font-bold">Údaje do obchodních podmínek</h3>
+          <p className="mt-1 text-base text-muted-foreground">
             Tohle musí být vyplněné, než e-shop spustíte naostro — je to zákonná náležitost.
             Prázdné řádky se v podmínkách nezobrazují.
           </p>
@@ -267,38 +297,41 @@ function Nastaveni() {
         {aktualniPravni && (
           <>
             <div className="grid gap-4 sm:grid-cols-3">
-              <div className="grid gap-2">
-                <Label htmlFor="jednatel">Jednatel</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="jednatel">Jednatel</Label>
                 <Input
+                  className="h-12 md:text-lg"
                   id="jednatel"
-                  placeholder="Jan Novák"
+                  placeholder="např. Jan Novák"
                   value={aktualniPravni.jednatel}
                   onChange={(e) => setFormPravni({ ...aktualniPravni, jednatel: e.target.value })}
                 />
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="schranka">ID datové schránky</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="schranka">ID datové schránky</Label>
                 <Input
+                  className="h-12 md:text-lg"
                   id="schranka"
-                  placeholder="abc4de5"
+                  placeholder="např. abc4de5"
                   value={aktualniPravni.datova_schranka}
                   onChange={(e) =>
                     setFormPravni({ ...aktualniPravni, datova_schranka: e.target.value })
                   }
                 />
-                <p className="text-xs text-muted-foreground">
+                <p className="text-base text-muted-foreground">
                   Každá s.r.o. ji má ze zákona. Najdete ji na mojedatovaschranka.cz.
                 </p>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="ucinnost">Podmínky účinné od</Label>
+              <div className="grid content-start gap-2">
+                <Label className="text-lg" htmlFor="ucinnost">Podmínky účinné od</Label>
                 <Input
+                  className="h-12 md:text-lg"
                   id="ucinnost"
-                  placeholder="1. 9. 2026"
+                  placeholder="např. 1. 1. 2027"
                   value={aktualniPravni.ucinnost_od}
                   onChange={(e) => setFormPravni({ ...aktualniPravni, ucinnost_od: e.target.value })}
                 />
-                <p className="text-xs text-muted-foreground">
+                <p className="text-base text-muted-foreground">
                   Datum, kdy e-shop spustíte. Nechte prázdné a použije se výchozí.
                 </p>
               </div>
@@ -306,6 +339,7 @@ function Nastaveni() {
 
             <div>
               <Button
+                className="min-h-12 px-6 text-lg"
                 disabled={ulozitPravni.isPending || !formPravni}
                 onClick={() => formPravni && ulozitPravni.mutate(formPravni)}
               >

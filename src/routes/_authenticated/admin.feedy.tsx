@@ -10,13 +10,18 @@ import { NovyDodavatel, useNactiZOdkazu } from "@/components/admin/NovyDodavatel
 import { zaradAutomaticky } from "@/lib/vyber-zbozi";
 import { propojSeStarymi } from "@/lib/propojeni";
 import { sklonuj } from "@/lib/cestina";
-import { nactiPravidla, ulozPravidla, type Zaokrouhleni } from "@/lib/ceny";
+import { nactiPravidla, ulozPravidla, type CenovePravidlo, type Zaokrouhleni } from "@/lib/ceny";
+import { formatCena } from "@/lib/produkty";
+import { nactiVysledky, ulozVysledek, useStavZbozi, type VysledekStazeni } from "@/lib/stav-zbozi";
+import { RozdilZbozi } from "@/components/admin/RozdilZbozi";
+import { VratitCeny } from "@/components/admin/CenovePravidlo";
 import {
   navrhniMapovani,
   nactiProPorovnani,
   nazevProWeb,
   provedImport,
   sestavPlan,
+  zmenyCenPlanu,
   type ExistujiciProdukt,
   type Mapovani,
   type Plan,
@@ -93,7 +98,13 @@ function ImportFeedu() {
     dodavatel?: string | undefined;
     od?: string | undefined;
     propojeno?: number | undefined;
+    zmenaCen?: number | undefined;
+    duplicit?: number | undefined;
+    chyb?: number | undefined;
   } | null>(null);
+  const [pravidla, setPravidla] = useState<CenovePravidlo[]>([]);
+  const stav = useStavZbozi();
+  const vysledky = useQuery({ queryKey: ["feed-vysledky"], queryFn: nactiVysledky });
   const [zverejnuje, setZverejnuje] = useState(false);
   const [rozbaleno, setRozbaleno] = useState(false);
   const [zaklada, setZaklada] = useState<string | null>(null);
@@ -132,7 +143,7 @@ function ImportFeedu() {
         // Neznámý soubor: místo chyby nabídneme přidat dodavatele.
         if (e instanceof NeznamyFormat && texty.length === 1) {
           setEditor({ text: texty[0]!.text, nazev: texty[0]!.nazev.replace(/\.[^.]+$/, "") });
-          toast.info("Tenhle feed zatím neznáme — řekněte nám jednou, co je co, a příště to půjde samo.");
+          toast.info("Tenhle soubor zatím neznáme — řekněte nám jednou, co je co, a příště to půjde samo.");
           return;
         }
         throw e;
@@ -162,11 +173,13 @@ function ImportFeedu() {
   /** Společný krok pro všechny zdroje: kategorie, porovnání, náhled. */
   const zpracuj = async (vysledek: FeedVysledek, rovnou = false) => {
     {
-      const [ulozene, produkty, kategorie] = await Promise.all([
+      const [ulozene, produkty, kategorie, cenovaPravidla] = await Promise.all([
         nactiMapovani(),
         nactiProPorovnani(),
         nactiKategorie(),
+        nactiPravidla(),
       ]);
+      setPravidla(cenovaPravidla);
       const seznamKategorii: NaseKategorie[] = kategorie.map((k) => ({
         id: k.id,
         nazev: k.nazev,
@@ -214,15 +227,43 @@ function ImportFeedu() {
       if (rovnou) {
         const od = new Date(Date.now() - 5000).toISOString();
         await ulozMapovani(vysledneMapovani);
-        const { plan: planSPropojenim, pary } = await propojSeStarymi(novyPlan, produkty);
-        const v = await provedImport(planSPropojenim, produkty, setPrubeh);
-        setHotovo({ ...v, dodavatel: vysledek.dodavatel, od, propojeno: pary.length });
-        setFeed(null);
-        setPlan(null);
-        qc.invalidateQueries({ queryKey: ["admin-produkty"] });
-        qc.invalidateQueries({ queryKey: ["admin-dnes"] });
+        await zapis(novyPlan, produkty, vysledek.dodavatel, od);
       }
     }
+  };
+
+  /** Zapíše plán, uloží srozumitelný výsledek a obnoví čísla na všech obrazovkách. */
+  const zapis = async (p: Plan, produkty: ExistujiciProdukt[], dodavatel: string, od: string) => {
+    const nazev = profily.find((x) => x.id === dodavatel)?.nazev ?? dodavatel;
+    try {
+      const { plan: planSPropojenim, pary } = await propojSeStarymi(p, produkty);
+      const v = await provedImport(planSPropojenim, produkty, setPrubeh, { popis: `${nazev}: nové ceny od dodavatele` });
+      const souhrn = {
+        pribylo: v.novych,
+        zmenaCen: v.zmenyCen.length,
+        aktualizovano: v.aktualizovano,
+        propojeno: pary.length,
+        duplicit: p.duplicit,
+        chyb: p.preskocenych - p.duplicit,
+      };
+      await ulozVysledek(dodavatel, souhrn);
+      setHotovo({ ...souhrn, novych: v.novych, dodavatel, od });
+      setFeed(null);
+      setPlan(null);
+    } catch (e) {
+      await zapisChybu(dodavatel, e);
+      throw e;
+    } finally {
+      for (const k of ["admin-produkty", "admin-dnes", "verejne-produkty", "pocty-produktu", "feed-vysledky", "ceny-vratit"]) {
+        void qc.invalidateQueries({ queryKey: [k] });
+      }
+    }
+  };
+
+  /** Nepovedené stažení je taky výsledek — ať je vidět i příště. */
+  const zapisChybu = async (dodavatel: string, e: unknown) => {
+    await ulozVysledek(dodavatel, { chyba: e instanceof Error ? e.message : "Stažení se nepovedlo" }).catch(() => {});
+    void qc.invalidateQueries({ queryKey: ["feed-vysledky"] });
   };
 
   const zacniZnovu = () => {
@@ -239,7 +280,7 @@ function ImportFeedu() {
     try {
       await zpracuj(vysledek, rovnou);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Feed se nepodařilo zpracovat");
+      toast.error(e instanceof Error ? e.message : "Zboží se nepodařilo zpracovat");
     } finally {
       setPrubeh(null);
     }
@@ -274,7 +315,8 @@ function ImportFeedu() {
       const text = await nactiZOdkazu(profil.url);
       await pouzijProfil(profil, zpracujProfil(text, profil));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Feed se nepodařilo stáhnout");
+      await zapisChybu(profil.id, e);
+      toast.error(e instanceof Error ? e.message : "Zboží se nepodařilo stáhnout");
     } finally {
       setAktualizuje(null);
     }
@@ -366,15 +408,7 @@ function ImportFeedu() {
     setPrubeh("Spouštím import…");
     try {
       await ulozMapovani(mapovani);
-      const { plan: planSPropojenim, pary } = await propojSeStarymi(plan, existujici);
-      const v0 = await provedImport(planSPropojenim, existujici, setPrubeh);
-      const v = { ...v0, propojeno: pary.length };
-      setHotovo(v);
-      setFeed(null);
-      setPlan(null);
-      qc.invalidateQueries({ queryKey: ["admin-produkty"] });
-      qc.invalidateQueries({ queryKey: ["verejne-produkty"] });
-      qc.invalidateQueries({ queryKey: ["pocty-produktu"] });
+      await zapis(plan, existujici, feed?.dodavatel ?? "", new Date(Date.now() - 5000).toISOString());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Import se nepodařil");
     } finally {
@@ -382,6 +416,7 @@ function ImportFeedu() {
     }
   };
 
+  const zmenyCen = plan ? zmenyCenPlanu(plan, existujici, pravidla) : [];
   const souhrn = feed ? shrnUpozorneni(feed.upozorneni) : [];
 
   return (
@@ -393,13 +428,16 @@ function ImportFeedu() {
         </p>
       </div>
 
+      {!editor && !plan && <VratitCeny />}
+      {!editor && !hotovo && !plan && <RozdilZbozi />}
+
       {/* JAK TO FUNGUJE */}
-      {!editor && !hotovo && (
+      {!editor && !hotovo && !plan && (
         <div className="grid gap-4 rounded-xl border-2 border-primary bg-card p-6">
           <p className="text-xl font-bold">Jak to funguje</p>
           <ol className="grid gap-3 sm:grid-cols-3">
             {[
-              ["Vložíte odkaz", "Odkaz na nabídku (feed) vám dá dodavatel. Kde ho najdete, vám poradíme."],
+              ["Vložíte odkaz", "Odkaz na zboží vám dá dodavatel. Kde ho najdete, vám poradíme."],
               ["Zaškrtnete, co chcete", "Třeba jen kola a elektrokola, nebo i díly a doplňky."],
               ["Zvolíte cenu", "Třeba o 5 % levněji. Zboží se stáhne rovnou s vaší cenou."],
             ].map(([nadpis, text], i) => (
@@ -452,16 +490,19 @@ function ImportFeedu() {
               {profily.map((p) => (
                 <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0">
-                    <p className="font-semibold">{p.nazev}</p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {p.url ?? "nahrává se soubor"} · upraveno {new Date(p.upraveno).toLocaleDateString("cs-CZ")}
-                    </p>
+                    <p className="text-xl font-bold">{p.nazev}</p>
+                    <StavDodavatele
+                      pocet={stav.data?.podleDodavatele[p.id]?.celkem}
+                      naWebu={stav.data?.podleDodavatele[p.id]?.naWebu ?? 0}
+                      nacteno={!!stav.data && !vysledky.isLoading}
+                      vysledek={vysledky.data?.[p.id]}
+                    />
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {p.url ? (
-                      <Button size="sm" disabled={aktualizuje === p.id} onClick={() => void aktualizujZOdkazu(p)}>
+                      <Button size="sm" className="min-h-12 px-5 text-base" disabled={aktualizuje === p.id || !!prubeh} onClick={() => void aktualizujZOdkazu(p)}>
                         <RefreshCw className={`mr-2 h-4 w-4 ${aktualizuje === p.id ? "animate-spin" : ""}`} />
-                        {aktualizuje === p.id ? "Stahuji…" : "Aktualizovat"}
+                        {aktualizuje === p.id ? "Stahuji…" : stav.data?.podleDodavatele[p.id] ? "Stáhnout znovu" : "Stáhnout zboží"}
                       </Button>
                     ) : (
                       <label className="inline-flex h-9 cursor-pointer items-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground">
@@ -478,11 +519,16 @@ function ImportFeedu() {
                         />
                       </label>
                     )}
-                    <Button size="sm" variant="outline" onClick={() => setEditor({ puvodni: p })}>
+                    <Button size="sm" className="min-h-12 px-5 text-base" variant="outline" onClick={() => setEditor({ puvodni: p })}>
                       <Pencil className="mr-2 h-4 w-4" /> Upravit
                     </Button>
-                    <Button size="sm" variant="ghost" aria-label={`Smazat ${p.nazev}`} onClick={() => void smazProfil(p)}>
-                      <Trash2 className="h-4 w-4" />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="min-h-12 px-4 text-base text-destructive"
+                      onClick={() => void smazProfil(p)}
+                    >
+                      <Trash2 className="h-4 w-4" /> Odebrat
                     </Button>
                   </div>
                 </li>
@@ -529,19 +575,39 @@ function ImportFeedu() {
         <div className="grid gap-5 rounded-lg border-2 border-primary bg-card p-6 shadow-card">
           <div>
             <p className="text-2xl font-bold">
-              Přibude {plan.novych} {plan.novych === 1 ? "kolo" : plan.novych < 5 ? "kola" : "kol"}
+              Přibude {sklonuj(plan.novych, "produkt", "produkty", "produktů")}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {plan.aktualizaci > 0 && <>U {plan.aktualizaci} kol se doplní sklad a čárové kódy. </>}
+              {plan.aktualizaci > 0 && (
+                <>U {sklonuj(plan.aktualizaci, "produktu", "produktů", "produktů")}, které už máte, se obnoví sklad. </>
+              )}
               {plan.preskocenych > 0 && <>{plan.preskocenych} se přeskočí. </>}
-              Nová kola budou zatím skrytá, zveřejníte je až po kontrole.
+              {plan.novych > 0 && "Nové zboží bude zatím skryté, zveřejníte ho až po kontrole."}
             </p>
           </div>
 
-          {plan.zmenyCen > 0 && (
-            <p className="rounded-md border bg-surface p-4 text-sm">
-              U {plan.zmenyCen} kol posílá dodavatel jinou cenu, než máte na webu.{" "}
-              <span className="font-semibold">Vaše ceny zůstanou.</span>
+          {zmenyCen.length > 0 && (
+            <div className="rounded-lg border-2 bg-surface p-4">
+              <p className="text-lg font-bold">
+                Cena se změní u {sklonuj(zmenyCen.length, "produktu", "produktů", "produktů")}
+              </p>
+              <ul className="mt-2 grid gap-1">
+                {zmenyCen.slice(0, 5).map((z) => (
+                  <li key={z.id}>
+                    {z.nazev}: {formatCena(z.puvodni)} → <b>{formatCena(z.nova)}</b>
+                  </li>
+                ))}
+                {zmenyCen.length > 5 && <li>a další…</li>}
+              </ul>
+              <p className="mt-2 text-muted-foreground">
+                Ceny, které jste napsali ručně, a akční ceny zůstanou. Změnu pak můžete vrátit zpět.
+              </p>
+            </div>
+          )}
+          {plan.duplicit > 0 && (
+            <p className="rounded-lg bg-surface p-4">
+              {sklonuj(plan.duplicit, "produkt už máte", "produkty už máte", "produktů už máte")} od jiného dodavatele, podruhé
+              se nepřidá.
             </p>
           )}
 
@@ -549,7 +615,7 @@ function ImportFeedu() {
           {nezarazene.length === 0 ? (
             <p className="flex items-center gap-2 text-sm">
               <CheckCircle2 className="h-4 w-4 text-primary" />
-              Všechna kola jsme zařadili do kategorií sami.
+              Všechno zboží jsme zařadili do kategorií sami.
               <button
                 type="button"
                 className="underline hover:text-primary"
@@ -575,7 +641,7 @@ function ImportFeedu() {
                     <div className="grid items-center gap-2 sm:grid-cols-[1fr_1fr_auto]">
                       <span className="text-sm">
                         <span className="font-semibold">{k.nazev || "(bez kategorie)"}</span>{" "}
-                        <span className="text-muted-foreground">— {k.pocet} kol</span>
+                        <span className="text-muted-foreground">— {k.pocet} ks</span>
                       </span>
                       <select
                         className="h-10 rounded-md border bg-background px-3 text-sm"
@@ -671,7 +737,7 @@ function ImportFeedu() {
                   <div key={k.nazev} className="grid items-center gap-2 py-1 sm:grid-cols-[1fr_1fr]">
                     <span className="text-sm">
                       {k.nazev || "(bez kategorie)"}{" "}
-                      <span className="text-muted-foreground">— {k.pocet} kol</span>
+                      <span className="text-muted-foreground">— {k.pocet} ks</span>
                     </span>
                     <select
                       className="h-9 rounded-md border bg-background px-2 text-sm"
@@ -698,7 +764,7 @@ function ImportFeedu() {
           <div className="flex flex-wrap items-center gap-3">
             <Button size="lg" onClick={() => void spustit()} disabled={!!prubeh || plan.novych + plan.aktualizaci === 0}>
               <Upload className="mr-2 h-5 w-5" />
-              {prubeh ?? `Naimportovat ${plan.novych + plan.aktualizaci} kol`}
+              {prubeh ?? (plan.novych ? `Přidat a obnovit (${plan.novych + plan.aktualizaci})` : `Obnovit ${sklonuj(plan.aktualizaci, "produkt", "produkty", "produktů")}`)}
             </Button>
             <Button
               variant="ghost"
@@ -733,7 +799,7 @@ function ImportFeedu() {
           {plan.radky.some((r) => r.akce === "novy") && (
             <details className="text-sm">
               <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                Ukázat, která kola přibudou
+                Ukázat, co přibude
               </summary>
               <ul className="mt-2 max-h-60 space-y-1 overflow-auto text-muted-foreground">
                 {plan.radky
@@ -749,13 +815,18 @@ function ImportFeedu() {
 
       {/* HOTOVO */}
       {hotovo && (
-        <div className="rounded-lg border-2 border-primary bg-card p-6 shadow-card">
+        <div className="rounded-lg border-2 border-primary bg-card p-6 text-lg shadow-card">
           <h3 className="flex items-center gap-2 text-xl font-bold">
             <CheckCircle2 className="h-6 w-6 text-primary" /> Hotovo
           </h3>
           <p className="mt-2">
-            Přibylo {sklonuj(hotovo.novych, "nový produkt", "nové produkty", "nových produktů")}
-            {hotovo.aktualizovano > 0 && <>, u {hotovo.aktualizovano} se doplnil sklad</>}.
+            {vetaVysledku({
+              pribylo: hotovo.novych,
+              zmenaCen: hotovo.zmenaCen ?? 0,
+              duplicit: hotovo.duplicit ?? 0,
+              chyb: hotovo.chyb ?? 0,
+            })}{" "}
+            {hotovo.aktualizovano > 0 && <>Sklad se obnovil u {sklonuj(hotovo.aktualizovano, "produktu", "produktů", "produktů")}.</>}
           </p>
           {(hotovo.propojeno ?? 0) > 0 && (
             <p className="mt-2 rounded-lg bg-accent p-3 text-lg text-accent-foreground">
@@ -809,6 +880,52 @@ function ImportFeedu() {
             Zpět na dodavatele
           </Button>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** „Přibylo 12, změnilo se 5 cen, chyb 0." — stejná věta po stažení i v seznamu. */
+function vetaVysledku(v: Pick<VysledekStazeni, "pribylo" | "zmenaCen" | "duplicit" | "chyb">): string {
+  const casti = [
+    `Přibylo: ${v.pribylo}`,
+    `změnilo se cen: ${v.zmenaCen}`,
+    ...(v.duplicit ? [`už máte odjinud: ${v.duplicit}`] : []),
+    v.chyb ? `nešlo přidat: ${v.chyb} (chybí cena nebo kategorie)` : "bez chyb",
+  ];
+  return `${casti.join(", ")}.`;
+}
+
+function StavDodavatele({
+  pocet,
+  naWebu,
+  nacteno,
+  vysledek,
+}: {
+  pocet: number | undefined;
+  naWebu: number;
+  nacteno: boolean;
+  vysledek: VysledekStazeni | undefined;
+}) {
+  if (!nacteno) return <p className="text-muted-foreground">Načítáme…</p>;
+  const kdy = vysledek && new Date(vysledek.kdy).toLocaleString("cs-CZ", { dateStyle: "short", timeStyle: "short" });
+  return (
+    <div className="grid gap-1 text-base">
+      <p>
+        {pocet
+          ? `Máte od něj ${sklonuj(pocet, "produkt", "produkty", "produktů")}, zákazníci vidí ${naWebu}.`
+          : "Zatím jste od něj nic nestáhli."}
+      </p>
+      {vysledek?.chyba ? (
+        <p className="font-semibold text-destructive">
+          Poslední stažení ({kdy}) se nepovedlo: {vysledek.chyba}
+        </p>
+      ) : (
+        vysledek && (
+          <p className="text-muted-foreground">
+            Poslední stažení {kdy}: {vetaVysledku(vysledek)}
+          </p>
+        )
       )}
     </div>
   );
